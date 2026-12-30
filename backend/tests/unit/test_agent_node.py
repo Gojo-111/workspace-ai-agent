@@ -91,3 +91,18 @@ async def test_llm_failure_is_not_shown_to_the_user():
 
     assert update["final_response"] == LLM_ERROR_MESSAGE
     assert update["error"] == "secret internal detail"
+
+
+async def test_llm_is_told_what_the_user_has_open():
+    state = make_state(current_context={"application": "docs", "document_id": "abc"})
+
+    _, sent = await run_agent(state, {"content": "Here is a summary."})
+
+    assert sent[2]["role"] == "user"
+    assert '"document_id": "abc"' in sent[2]["content"]
+
+
+async def test_no_context_message_when_nothing_is_open():
+    _, sent = await run_agent(make_state(), {"content": "Hello!"})
+
+    assert [m["role"] for m in sent] == ["system", "developer", "user"]
