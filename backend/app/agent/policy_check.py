@@ -2,7 +2,6 @@
 from enum import Enum
 from typing import Any, Dict, Optional
 
-
 class PolicyDecision(str, Enum):
     ALLOWED = "allowed"
     NEEDS_CONFIRMATION = "needs_confirmation"

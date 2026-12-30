@@ -5,7 +5,7 @@ from langgraph.graph import END, StateGraph
 
 from app.agent.nodes.load_context import load_context
 from app.agent.nodes.agent import agent_node
-from app.agent.nodes.policy_check import policy_check_node
+from app.agent.nodes.policy_check_node import policy_check_node
 from app.agent.nodes.confirmation import confirmation_node
 from app.agent.nodes.tool_executor import tool_executor_node
 from app.agent.nodes.final_response import final_response_node

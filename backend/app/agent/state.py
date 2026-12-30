@@ -4,7 +4,6 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field
 
-
 class Message(BaseModel):
     """A single message in the conversation."""
     role: str  # "user" or "assistant"
