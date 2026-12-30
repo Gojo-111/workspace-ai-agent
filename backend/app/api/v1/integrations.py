@@ -45,5 +45,6 @@ async def disconnect_google(
     await service.disconnect_google(
         user_id=user.id,
     )
+    await db.commit()
 
     return Response(status_code=204)

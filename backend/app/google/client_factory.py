@@ -18,6 +18,10 @@ PROVIDER_GOOGLE = "google"
 EXPIRY_BUFFER = timedelta(seconds=60)
 
 
+class GoogleNotConnectedError(ValueError):
+    """The user has no Google account connected."""
+
+
 async def get_google_client(
     db: AsyncSession,
     user_id: UUID,
@@ -35,7 +39,7 @@ async def get_google_client(
     token_record = await _get_token_record(db, user_id)
 
     if token_record is None:
-        raise ValueError("Google integration is not connected")
+        raise GoogleNotConnectedError("Google integration is not connected")
 
     access_token = decrypt_token(token_record.access_token_encrypted)
     refresh_token = decrypt_token(token_record.refresh_token_encrypted)

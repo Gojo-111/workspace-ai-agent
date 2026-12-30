@@ -1,10 +1,21 @@
 from datetime import datetime
+from enum import StrEnum
 from uuid import UUID
 
 from sqlalchemy import JSON, DateTime, ForeignKey, String
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.database.base import Base, UUIDPrimaryKeyMixin, TimestampMixin
+
+
+class WorkflowStatus(StrEnum):
+    """Every status a run can have. Values must fit in the 20 character column."""
+
+    RUNNING = "running"
+    AWAITING_APPROVAL = "awaiting_approval"
+    COMPLETED = "completed"
+    FAILED = "failed"
+    REJECTED = "rejected"
 
 
 class Workflow(UUIDPrimaryKeyMixin, TimestampMixin, Base):

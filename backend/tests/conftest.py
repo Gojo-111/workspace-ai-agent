@@ -43,11 +43,24 @@ async def test_database():
 
 @pytest_asyncio.fixture
 async def db_session() -> AsyncSession:
-    """Provide a database session for a test."""
+    """
+    Provide a database session for a test.
 
-    async with TestSessionLocal() as session:
-        yield session
-        await session.rollback()
+    The session runs inside an outer transaction that is always rolled back.
+    The code under test can call commit() like it does in production, and
+    nothing leaks into the next test.
+    """
+
+    async with test_engine.connect() as connection:
+        transaction = await connection.begin()
+
+        async with TestSessionLocal(
+            bind=connection,
+            join_transaction_mode="create_savepoint",
+        ) as session:
+            yield session
+
+        await transaction.rollback()
 
 
 @pytest_asyncio.fixture

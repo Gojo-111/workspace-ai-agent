@@ -544,7 +544,8 @@ still needs.
   turned into "the AI is allowed to do X", and it's ordinary code, not a prompt, so it
   can't be talked out of its rules by anything in a Doc, Sheet, or email the agent read
   earlier (see section 10, Tool Authorization, for more on this).
-- **File:** `app/agent/policy_check.py`
+- **Files:** `app/agent/policy_check.py` (the rules), `app/agent/nodes/policy_check_node.py`
+  (the graph node that applies them)
 
 **`confirmation`**
 - **Responsibility:** pause the graph and wait for the human. This only happens for
@@ -598,16 +599,27 @@ object, not a loose dictionary, which gets messy and hard to reason about fast.
 
 ```python
 class AgentState:
-    user_id: str
-    conversation_id: str
-    messages: list[Message]
+    user_id: UUID
+    conversation_id: UUID | None       # None starts a new conversation
+    workflow_id: UUID | None           # this run's row in workflows, set by load_context
+    messages: list[Message]            # the chat, plus this run's tool calls and results
     current_context: dict | None       # e.g. {"application": "sheets", "document_id": "..."}
-    tool_calls: list[ToolCall]
+    tool_calls: list[ToolCall]         # never more than one, see below
+    policy_result: PolicyResult | None
     pending_action: dict | None
     confirmation_status: str | None    # "pending" | "approved" | "rejected" | None
-    error: str | None
+    validation_failures: int           # tool calls in a row with invalid arguments
+    error: str | None                  # internal detail, never shown to the user
     final_response: str | None
+    iteration: int                     # tool calls requested so far
 ```
+
+**One tool call at a time.** A model can ask for several tools in one response. We only
+keep the first one, so every call goes through `policy_check` on its own. The model can
+ask for the others again once it has seen the result.
+
+**The database session is not part of the state.** Nodes get it through LangGraph's
+runtime context (`app/agent/context.py`), which is passed once when the graph starts.
 
 **File:** `app/agent/state.py`
 
@@ -671,6 +683,10 @@ three distinct mechanisms, each solving a different problem:
 (rate limited), a 500/502/503/504, or the connection just times out. We retry the *tool
 call itself* (not the whole graph run) up to 2–3 times, waiting a bit longer between
 each attempt (roughly: immediately, then ~1 second, then ~2–4 seconds).
+
+Sending an email is the exception. After a timeout or a 5xx we can't tell whether it went
+out, and trying again could send it twice. So a send is only retried on a 429, where we
+know Google refused it. Otherwise we ask the user to check their Sent folder.
 
 **B. Tool-call validation retry** — the LLM asks for a tool with bad arguments (say, an
 email address formatted wrong). Instead of just failing, we tell the `agent` node

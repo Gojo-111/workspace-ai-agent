@@ -24,6 +24,7 @@ async def get_current_user(
     A client-supplied user_id is never trusted.
     """
     session = await get_session(db, session_cookie)
+    await db.commit()  # get_session updates last_active or removes an expired session
 
     if session is None:
         raise HTTPException(

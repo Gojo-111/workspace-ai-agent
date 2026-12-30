@@ -1,3 +1,5 @@
+from urllib.parse import parse_qs, urlparse
+
 import pytest
 from httpx import AsyncClient
 from sqlalchemy import select
@@ -225,3 +227,54 @@ async def test_google_oauth_start_callback_me_logout(
     assert me_after_logout.json() == {
         "detail": "Authentication required"
     }
+
+
+@pytest.mark.asyncio
+async def test_sign_in_and_logout_are_committed(
+    client: AsyncClient,
+    db_session,
+    monkeypatch,
+):
+    """
+    Every request gets its own database session, and whatever it didn't commit is
+    lost when it ends. The rollbacks below stand in for the end of a request.
+    """
+
+    async def mock_exchange_code_for_tokens(code: str) -> dict:
+        return {
+            "access_token": "mock-access-token",
+            "refresh_token": "mock-refresh-token",
+        }
+
+    async def mock_get_google_user_info(access_token: str) -> dict:
+        return {"id": "google-user-456", "email": "committed@example.com"}
+
+    monkeypatch.setattr(
+        "app.api.v1.auth.exchange_code_for_tokens", mock_exchange_code_for_tokens
+    )
+    monkeypatch.setattr(
+        "app.api.v1.auth.get_google_user_info", mock_get_google_user_info
+    )
+
+    start = await client.get("/api/v1/auth/google/start", follow_redirects=False)
+    state = parse_qs(urlparse(start.headers["location"]).query)["state"][0]
+    await client.get(
+        "/api/v1/auth/google/callback",
+        params={"code": "mock-google-code", "state": state},
+        follow_redirects=False,
+    )
+    await db_session.rollback()
+
+    assert (await client.get("/api/v1/auth/me")).status_code == 200
+    session_cookie = client.cookies[SESSION_COOKIE_NAME]
+
+    logout = await client.post(
+        "/api/v1/auth/logout",
+        headers={"X-CSRF-Token": client.cookies["waa_csrf"]},
+    )
+    assert logout.status_code == 200
+    await db_session.rollback()
+
+    # Even with the old cookie, the session must be gone
+    client.cookies.set(SESSION_COOKIE_NAME, session_cookie)
+    assert (await client.get("/api/v1/auth/me")).status_code == 401
