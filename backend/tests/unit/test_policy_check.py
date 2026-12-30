@@ -212,7 +212,7 @@ def test_get_policy_decision_returns_correct_value():
     assert get_policy_decision("drive_search") == PolicyDecision.ALLOWED
     assert get_policy_decision("gmail_send_message") == PolicyDecision.NEEDS_CONFIRMATION
     assert get_policy_decision("drive_delete") == PolicyDecision.FORBIDDEN
-    assert get_policy_decision("unknown") is None
+    assert get_policy_decision("unknown") == PolicyDecision.TOOL_NOT_FOUND
 
 
 def test_is_tool_allowed_returns_correct_boolean():
