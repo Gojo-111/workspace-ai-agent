@@ -2,6 +2,7 @@
 import json
 from typing import Any, Dict, List, Optional
 
+from app.agent.limits import MAX_ITERATIONS
 from app.agent.state import AgentState, Message, ToolCall
 from app.agent.tools.registry import get_all_tool_definitions
 from app.ai.provider_factory import get_provider
@@ -12,6 +13,10 @@ from app.ai.prompts.developer_prompt import DEVELOPER_PROMPT
 LLM_ERROR_MESSAGE = (
     "I encountered an error while trying to process your request. "
     "Please try again later."
+)
+STEP_LIMIT_MESSAGE = (
+    "I wasn't able to finish this within the allowed number of steps. "
+    "Try breaking it into smaller requests."
 )
 EMPTY_RESPONSE_MESSAGE = (
     "I wasn't able to process that request. Could you try rephrasing it?"
@@ -117,6 +122,13 @@ async def agent_node(state: AgentState) -> Dict[str, Any]:
     # Checked before the content: models often explain what they are about to do
     # in the same response as the tool call.
     if tool_call is not None:
+        if state.iteration >= MAX_ITERATIONS:
+            return {
+                "error": f"Stopped after {MAX_ITERATIONS} tool calls",
+                "final_response": STEP_LIMIT_MESSAGE,
+                "tool_calls": [],
+            }
+
         return {
             "iteration": state.iteration + 1,
             "tool_calls": [tool_call],

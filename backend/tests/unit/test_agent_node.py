@@ -2,7 +2,8 @@
 from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
-from app.agent.nodes.agent import LLM_ERROR_MESSAGE, agent_node
+from app.agent.limits import MAX_ITERATIONS
+from app.agent.nodes.agent import LLM_ERROR_MESSAGE, STEP_LIMIT_MESSAGE, agent_node
 from app.agent.state import AgentState, Message, ToolCall
 
 
@@ -106,3 +107,21 @@ async def test_no_context_message_when_nothing_is_open():
     _, sent = await run_agent(make_state(), {"content": "Hello!"})
 
     assert [m["role"] for m in sent] == ["system", "developer", "user"]
+
+
+async def test_tool_call_past_the_step_limit_is_refused():
+    update, _ = await run_agent(
+        make_state(iteration=MAX_ITERATIONS),
+        {"content": None, "tool_calls": [llm_tool_call(query="resume")]},
+    )
+
+    assert update["final_response"] == STEP_LIMIT_MESSAGE
+    assert update["tool_calls"] == []
+
+
+async def test_agent_can_still_answer_after_its_last_step():
+    update, _ = await run_agent(
+        make_state(iteration=MAX_ITERATIONS), {"content": "All done."}
+    )
+
+    assert update["final_response"] == "All done."
