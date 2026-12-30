@@ -76,6 +76,7 @@ async def google_callback(
     )
 
     await create_session(db, user.id, response)
+    await db.commit()
 
     response.status_code = 302
     response.headers["Location"] = settings.auth_success_redirect_url
@@ -93,6 +94,7 @@ async def logout(request: Request, response: Response, db: AsyncSession = Depend
 
     if session is not None:
         await revoke_session(db, session.id, response)
+        await db.commit()
     else:
         response.delete_cookie(key=SESSION_COOKIE_NAME)
 
