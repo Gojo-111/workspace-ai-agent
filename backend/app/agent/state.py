@@ -1,4 +1,5 @@
 # backend/app/agent/state.py
+import json
 from typing import Any, Dict, List, Optional
 from uuid import UUID
 
@@ -26,6 +27,15 @@ class Message(BaseModel):
     content: str
     tool_calls: List[ToolCall] = Field(default_factory=list)  # assistant only
     tool_call_id: Optional[str] = None  # tool only
+
+
+def tool_message(tool_call_id: str, payload: Any) -> Message:
+    """Build the message that tells the LLM what a tool call returned."""
+    return Message(
+        role="tool",
+        content=json.dumps(payload, default=str),
+        tool_call_id=tool_call_id,
+    )
 
 
 class AgentState(BaseModel):
