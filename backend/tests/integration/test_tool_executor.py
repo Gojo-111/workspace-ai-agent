@@ -6,8 +6,12 @@ import pytest
 from googleapiclient.errors import HttpError
 from httplib2 import Response
 
+from app.agent.limits import MAX_VALIDATION_RETRIES
 from app.agent.nodes.load_context import load_context
-from app.agent.nodes.tool_executor import tool_executor_node
+from app.agent.nodes.tool_executor import (
+    INVALID_ARGUMENTS_MESSAGE,
+    tool_executor_node,
+)
 from app.agent.state import AgentState, Message, ToolCall
 from app.models.workflow import Workflow
 
@@ -124,3 +128,31 @@ async def test_rate_limited_email_is_retried(runtime, make_state, fake_tool):
 
     assert tool.call_count == 2
     assert "error" not in update
+
+
+async def test_agent_is_told_what_was_wrong_with_its_arguments(runtime, make_state):
+    """Uses the real tool: its schema must reject the call before Google is reached."""
+    update = await tool_executor_node(make_state("drive_search"), runtime)
+
+    assert "query: Field required" in update["messages"][-1].content
+    assert update["validation_failures"] == 1
+    assert "final_response" not in update
+
+
+async def test_gives_up_on_repeated_invalid_arguments(runtime, make_state):
+    state = make_state("drive_search")
+    state.validation_failures = MAX_VALIDATION_RETRIES
+
+    update = await tool_executor_node(state, runtime)
+
+    assert update["final_response"] == INVALID_ARGUMENTS_MESSAGE
+
+
+async def test_a_valid_call_resets_the_failure_count(runtime, make_state, fake_tool):
+    fake_tool("drive_search", AsyncMock(return_value=[]))
+    state = make_state(query="resume")
+    state.validation_failures = 1
+
+    update = await tool_executor_node(state, runtime)
+
+    assert update["validation_failures"] == 0
