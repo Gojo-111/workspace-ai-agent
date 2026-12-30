@@ -1,6 +1,8 @@
 # backend/app/agent/policy_check.py
+from dataclasses import dataclass
 from enum import Enum
 from typing import Any, Dict, Optional
+
 
 class PolicyDecision(str, Enum):
     ALLOWED = "allowed"
@@ -9,11 +11,11 @@ class PolicyDecision(str, Enum):
     TOOL_NOT_FOUND = "tool_not_found"
 
 
+@dataclass(frozen=True)
 class PolicyResult:
     """Result of a policy check."""
-    def __init__(self, decision: PolicyDecision, reason: str = ""):
-        self.decision = decision
-        self.reason = reason
+    decision: PolicyDecision
+    reason: str = ""
 
     def is_allowed(self) -> bool:
         return self.decision == PolicyDecision.ALLOWED
