@@ -17,7 +17,9 @@ class LLMProvider(ABC):
         Generate a complete (non-streaming) response.
 
         Args:
-            messages: List of message dicts with 'role' and 'content'.
+            messages: List of message dicts with 'role' and 'content'. An assistant
+                message can carry the 'tool_calls' it made, in the shape returned
+                below. A 'tool' message has the matching 'tool_call_id'.
             tools: Optional list of tool definitions (name, description, parameters).
             **kwargs: Provider-specific options (temperature, max_tokens, etc.).
 

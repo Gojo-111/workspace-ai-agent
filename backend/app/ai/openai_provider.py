@@ -8,6 +8,26 @@ from app.config.settings import settings
 from app.ai.provider import LLMProvider
 
 
+def _to_openai_message(message: Dict[str, Any]) -> Dict[str, Any]:
+    """OpenAI wants past tool call arguments back as a JSON string, not an object."""
+    if not message.get("tool_calls"):
+        return message
+
+    return {
+        **message,
+        "tool_calls": [
+            {
+                **call,
+                "function": {
+                    **call["function"],
+                    "arguments": json.dumps(call["function"]["arguments"]),
+                },
+            }
+            for call in message["tool_calls"]
+        ],
+    }
+
+
 class OpenAIProvider(LLMProvider):
     """OpenAI implementation of the LLM provider interface."""
 
@@ -23,7 +43,7 @@ class OpenAIProvider(LLMProvider):
         """Generate a non-streaming response from OpenAI."""
         params: Dict[str, Any] = {
             "model": kwargs.get("model", "gpt-4o-mini"),
-            "messages": messages,
+            "messages": [_to_openai_message(m) for m in messages],
             "temperature": kwargs.get("temperature", 0.7),
             "max_tokens": kwargs.get("max_tokens", 4096),
         }
@@ -65,7 +85,7 @@ class OpenAIProvider(LLMProvider):
         """Stream a response from OpenAI, yielding content chunks as they arrive."""
         params: Dict[str, Any] = {
             "model": kwargs.get("model", "gpt-4o-mini"),
-            "messages": messages,
+            "messages": [_to_openai_message(m) for m in messages],
             "temperature": kwargs.get("temperature", 0.7),
             "max_tokens": kwargs.get("max_tokens", 4096),
             "stream": True,
