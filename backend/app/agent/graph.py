@@ -2,7 +2,10 @@
 from typing import Literal
 
 from langgraph.graph import END, StateGraph
+from langgraph.graph.state import CompiledStateGraph
 
+from app.agent.context import AgentContext
+from app.agent.limits import MAX_ITERATIONS
 from app.agent.nodes.load_context import load_context
 from app.agent.nodes.agent import agent_node
 from app.agent.nodes.policy_check_node import policy_check_node
@@ -12,89 +15,39 @@ from app.agent.nodes.final_response import final_response_node
 from app.agent.state import AgentState
 
 
-# Maximum number of tool calls before the agent is forced to stop
-MAX_ITERATIONS = 10
+# LangGraph's own safety net. Each tool call takes three nodes, so this stays above
+# what MAX_ITERATIONS allows and our own limit is always the one that is reached.
+RECURSION_LIMIT = MAX_ITERATIONS * 3 + 10
 
 
-def _should_continue(state: AgentState) -> Literal["final_response", "policy_check"]:
-    """
-    Decide whether the agent should continue with tool calls or produce a final response.
-
-    If the agent has a final response, go to final_response.
-    If the agent has tool calls, go to policy_check for security review.
-    If the agent has hit the iteration limit, go to final_response with a message.
-    """
-    if state.iteration >= MAX_ITERATIONS:
-        state.final_response = "I have exceeded the maximum number of steps allowed. Please try breaking your request into smaller parts."
-        return "final_response"
-
-    if state.final_response:
-        return "final_response"
-
-    if state.tool_calls:
-        return "policy_check"
-
-    # Safety fallback
-    state.final_response = "I wasn't able to complete your request. Please try rephrasing it."
-    return "final_response"
+# The routers below only read the state. LangGraph ignores any change made to it
+# inside a router, so messages for the user have to be set by the nodes.
 
 
-def _policy_router(state: AgentState) -> Literal["tool_executor", "confirmation", "final_response"]:
-    """
-    Route based on the policy check result.
+def _agent_router(state: AgentState) -> Literal["policy_check", "final_response"]:
+    """Every tool call goes through policy_check, there is no other way to a tool."""
+    return "policy_check" if state.tool_calls else "final_response"
 
-    If allowed: go to tool_executor.
-    If needs confirmation: go to confirmation (wait for user).
-    If forbidden: go to final_response with an error message.
-    """
-    policy_result = state.policy_result
 
-    if policy_result.is_allowed():
+def _policy_router(
+    state: AgentState,
+) -> Literal["tool_executor", "confirmation", "final_response"]:
+    """Anything that isn't explicitly allowed or confirmable ends the run."""
+    if state.policy_result.is_allowed():
         return "tool_executor"
 
-    if policy_result.needs_confirmation():
+    if state.policy_result.needs_confirmation():
         return "confirmation"
-
-    # Forbidden or tool not found
-    state.final_response = f"I cannot perform that action. {policy_result.reason}"
-    return "final_response"
-
-
-def _confirmation_router(state: AgentState) -> Literal["tool_executor", "final_response"]:
-    """
-    Route after the user responds to a confirmation request.
-
-    If approved: go to tool_executor.
-    If rejected: go to final_response.
-    """
-    if state.confirmation_status == "approved":
-        return "tool_executor"
-
-    # Rejected or still pending (shouldn't happen, but handle gracefully)
-    if state.confirmation_status == "rejected":
-        state.final_response = "The action was not approved."
-    else:
-        state.final_response = "Confirmation was not received. Please try again."
 
     return "final_response"
 
 
 def _tool_router(state: AgentState) -> Literal["agent", "final_response"]:
-    """
-    After a tool executes, either go back to the agent or finish.
-
-    If the tool had a fatal error, go to final_response.
-    Otherwise, go back to agent for another reasoning step.
-    """
-    if state.error and not state.retryable:
-        state.final_response = state.error
-        return "final_response"
-
-    # Go back to the agent to continue the loop
-    return "agent"
+    """Go back to the agent, unless the tool failed for good."""
+    return "final_response" if state.final_response else "agent"
 
 
-def build_agent_graph() -> StateGraph:
+def build_agent_graph() -> CompiledStateGraph:
     """
     Build and return the LangGraph agent graph.
 
@@ -102,15 +55,14 @@ def build_agent_graph() -> StateGraph:
     - load_context: Initial setup and state population.
     - agent: The LLM reasoning and tool selection node.
     - policy_check: Deterministic security check on tool calls.
-    - confirmation: Pause and wait for user approval.
+    - confirmation: Save the action that needs approval and stop.
     - tool_executor: Run the tool with retries.
     - final_response: Produce the final message and close the run.
 
     Edges follow the flow from ARCHITECTURE.md section 9.1.
     """
-    graph = StateGraph(AgentState)
+    graph = StateGraph(AgentState, context_schema=AgentContext)
 
-    # Add nodes
     graph.add_node("load_context", load_context)
     graph.add_node("agent", agent_node)
     graph.add_node("policy_check", policy_check_node)
@@ -118,54 +70,15 @@ def build_agent_graph() -> StateGraph:
     graph.add_node("tool_executor", tool_executor_node)
     graph.add_node("final_response", final_response_node)
 
-    # Entry point
     graph.set_entry_point("load_context")
-
-    # Edge from load_context to agent
     graph.add_edge("load_context", "agent")
 
-    # Conditional edge from agent
-    graph.add_conditional_edges(
-        "agent",
-        _should_continue,
-        {
-            "policy_check": "policy_check",
-            "final_response": "final_response",
-        },
-    )
+    graph.add_conditional_edges("agent", _agent_router)
+    graph.add_conditional_edges("policy_check", _policy_router)
+    graph.add_conditional_edges("tool_executor", _tool_router)
 
-    # Conditional edge from policy_check
-    graph.add_conditional_edges(
-        "policy_check",
-        _policy_router,
-        {
-            "tool_executor": "tool_executor",
-            "confirmation": "confirmation",
-            "final_response": "final_response",
-        },
-    )
-
-    # Conditional edge from confirmation
-    graph.add_conditional_edges(
-        "confirmation",
-        _confirmation_router,
-        {
-            "tool_executor": "tool_executor",
-            "final_response": "final_response",
-        },
-    )
-
-    # Conditional edge from tool_executor
-    graph.add_conditional_edges(
-        "tool_executor",
-        _tool_router,
-        {
-            "agent": "agent",
-            "final_response": "final_response",
-        },
-    )
-
-    # Edge from final_response to END
+    # The run is paused in the database, so the graph itself is done for now
+    graph.add_edge("confirmation", END)
     graph.add_edge("final_response", END)
 
-    return graph.compile()
+    return graph.compile().with_config(recursion_limit=RECURSION_LIMIT)
