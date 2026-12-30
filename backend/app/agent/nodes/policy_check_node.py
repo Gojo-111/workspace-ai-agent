@@ -1,22 +1,32 @@
 # backend/app/agent/nodes/policy_check_node.py
+from typing import Any, Dict
+
 from app.agent.policy_check import check_policy
 from app.agent.state import AgentState
 
 
-async def policy_check_node(state: AgentState) -> dict:
-    """
-    Deterministic security check on tool calls.
+FORBIDDEN_MESSAGE = (
+    "I can't do that. It's not one of the actions I'm able to perform "
+    "in your Google Workspace."
+)
 
-    Returns the policy result attached to the state.
-    """
-    if not state.tool_calls:
-        # No tool calls to check. Shouldn't happen in normal flow.
-        return {
-            "policy_result": check_policy("", {})
-        }
 
-    # Check the first tool call
+async def policy_check_node(state: AgentState) -> Dict[str, Any]:
+    """
+    Deterministic security check on the requested tool call.
+
+    Attaches the decision to the state. A forbidden call also ends the run here,
+    with a message for the user.
+    """
     tool_call = state.tool_calls[0]
     result = check_policy(tool_call.name, tool_call.arguments)
+
+    if result.is_forbidden():
+        return {
+            "policy_result": result,
+            "error": result.reason,
+            "final_response": FORBIDDEN_MESSAGE,
+            "tool_calls": [],
+        }
 
     return {"policy_result": result}
