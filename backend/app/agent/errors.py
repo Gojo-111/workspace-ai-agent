@@ -41,6 +41,12 @@ def friendly_tool_error(tool_name: str, exc: Exception) -> str:
     """Explain a failed tool call to the user, without any internal detail."""
     product = PRODUCT_NAMES.get(tool_name.split("_")[0], "Google Workspace")
 
+    if is_temporary(exc) and tool_name.startswith("gmail_send"):
+        return (
+            "Something went wrong while sending the email, and I can't tell whether "
+            "it went out. Please check your Sent folder before trying again."
+        )
+
     if is_temporary(exc):
         return (
             f"I couldn't reach {product} right now. "

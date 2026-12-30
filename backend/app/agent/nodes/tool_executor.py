@@ -8,7 +8,7 @@ from langgraph.runtime import Runtime
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agent.context import AgentContext
-from app.agent.errors import friendly_tool_error, is_temporary
+from app.agent.errors import friendly_tool_error, http_status, is_temporary
 from app.agent.state import AgentState, ToolCall, tool_message
 from app.agent.tools.registry import get_tool_implementation
 from app.models.workflow import Workflow
@@ -16,6 +16,17 @@ from app.models.workflow import Workflow
 
 # Seconds to wait before each retry of a temporary Google failure
 NETWORK_RETRY_DELAYS = (1.0, 3.0)
+
+# After a timeout or a 5xx we can't know whether the email went out. Trying again
+# could send it twice, so these are only retried when Google refused the request.
+SEND_TOOLS = {"gmail_send_message", "gmail_send_draft"}
+
+
+def _should_retry(tool_name: str, exc: Exception) -> bool:
+    if tool_name in SEND_TOOLS:
+        return http_status(exc) == 429
+
+    return is_temporary(exc)
 
 
 async def _run_tool(db: AsyncSession, user_id: UUID, tool_call: ToolCall) -> Any:
@@ -26,7 +37,7 @@ async def _run_tool(db: AsyncSession, user_id: UUID, tool_call: ToolCall) -> Any
         try:
             return await implementation(db, user_id, tool_call.arguments)
         except Exception as exc:
-            if not is_temporary(exc):
+            if not _should_retry(tool_call.name, exc):
                 raise
         await asyncio.sleep(delay)
 

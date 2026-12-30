@@ -50,3 +50,9 @@ def test_user_gets_a_helpful_message_without_internals(exc, expected):
 
     assert expected in message
     assert "internal detail" not in message
+
+
+def test_user_is_told_to_check_after_an_unclear_send():
+    message = friendly_tool_error("gmail_send_message", TimeoutError())
+
+    assert "Sent folder" in message

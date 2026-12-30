@@ -103,3 +103,24 @@ async def test_permanent_failure_is_not_retried(
 
     assert tool.call_count == 1
     assert "internal detail" not in update["final_response"]
+
+
+@pytest.mark.parametrize("error", [google_error(503), TimeoutError()])
+async def test_email_is_never_sent_twice(runtime, make_state, fake_tool, error):
+    """The first attempt may have worked even though we got an error back."""
+    tool = AsyncMock(side_effect=error)
+    fake_tool("gmail_send_message", tool)
+
+    await tool_executor_node(make_state("gmail_send_message"), runtime)
+
+    assert tool.call_count == 1
+
+
+async def test_rate_limited_email_is_retried(runtime, make_state, fake_tool):
+    tool = AsyncMock(side_effect=[google_error(429), {"message_id": "m1"}])
+    fake_tool("gmail_send_message", tool)
+
+    update = await tool_executor_node(make_state("gmail_send_message"), runtime)
+
+    assert tool.call_count == 2
+    assert "error" not in update
