@@ -1,46 +1,39 @@
 # backend/app/agent/nodes/confirmation.py
 from typing import Any, Dict
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
 
+from langgraph.runtime import Runtime
+
+from app.agent.context import AgentContext
 from app.agent.state import AgentState
-from app.models.workflow import Workflow
+from app.models.workflow import Workflow, WorkflowStatus
 
 
 async def confirmation_node(
-    db: AsyncSession,
     state: AgentState,
+    runtime: Runtime[AgentContext],
 ) -> Dict[str, Any]:
     """
-    Pause the graph and wait for user approval or rejection.
+    Save the action that needs approval, then let the graph stop.
 
-    Saves the pending action to the workflows row and returns a state
-    that signals the graph should wait. The user responds via the
-    actions API endpoints, which resume the graph.
+    Nothing waits in memory: the exact tool call is committed to the workflows
+    row, so it survives a restart. It only runs once the user approves it.
     """
-    # Get the workflow record for this run
-    result = await db.execute(
-        select(Workflow).where(
-            Workflow.conversation_id == state.conversation_id,
-        )
-    )
-    workflow = result.scalar_one_or_none()
+    db = runtime.context.db
+    tool_call = state.tool_calls[0]
 
-    if workflow is None:
-        return {
-            "error": "No workflow found for this conversation",
-            "final_response": "I encountered an error while trying to save your pending action. Please try again.",
-        }
+    pending_action = {
+        "id": tool_call.id,
+        "tool": tool_call.name,
+        "arguments": tool_call.arguments,
+    }
 
-    # Save the pending action to the workflow
-    workflow.pending_action = state.pending_action
-    workflow.status = "waiting_for_confirmation"
+    workflow = await db.get(Workflow, state.workflow_id)
+    workflow.pending_action = pending_action
+    workflow.status = WorkflowStatus.AWAITING_APPROVAL
+    await db.commit()
 
-    await db.flush()
-
-    # Return state indicating we're waiting for user response
     return {
-        "pending_action": state.pending_action,
+        "tool_calls": [],
+        "pending_action": pending_action,
         "confirmation_status": "pending",
-        "workflow_id": str(workflow.id),
     }
