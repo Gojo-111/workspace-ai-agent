@@ -1,54 +1,51 @@
 # backend/app/agent/nodes/final_response.py
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
+from typing import Any, Dict
 
+from langgraph.runtime import Runtime
+
+from app.agent.context import AgentContext
 from app.agent.state import AgentState
-from app.models.workflow import Workflow
+from app.models.message import Message as MessageModel
+from app.models.workflow import Workflow, WorkflowStatus
+
+
+FALLBACK_MESSAGE = "I wasn't able to complete your request. Please try rephrasing it."
+
+
+def _final_status(state: AgentState) -> WorkflowStatus:
+    if state.confirmation_status == "rejected":
+        return WorkflowStatus.REJECTED
+
+    if state.error or not state.final_response:
+        return WorkflowStatus.FAILED
+
+    return WorkflowStatus.COMPLETED
 
 
 async def final_response_node(
-    db: AsyncSession,
     state: AgentState,
-) -> dict:
+    runtime: Runtime[AgentContext],
+) -> Dict[str, Any]:
     """
-    Produce the final message and close out the run.
+    Close out the run and save the agent's answer to the conversation.
 
-    Marks the workflow row as completed, failed, or rejected.
+    `state.error` only decides the status. It can hold internal details, so it is
+    never used as the message.
     """
-    # Get the workflow for this run
-    result = await db.execute(
-        select(Workflow).where(
-            Workflow.conversation_id == state.conversation_id,
-        )
-    )
-    workflow = result.scalar_one_or_none()
+    db = runtime.context.db
+    message = state.final_response or FALLBACK_MESSAGE
 
-    if workflow is None:
-        return {
-            "error": "No workflow found for this conversation",
-            "final_response": "I encountered an error while finalizing your request. Please try again.",
-        }
-
-    # Determine final status based on state
-    if state.error:
-        workflow.status = "failed"
-        message = state.error
-    elif state.confirmation_status == "rejected":
-        workflow.status = "rejected"
-        message = "Action was rejected by the user."
-    elif state.final_response:
-        workflow.status = "completed"
-        message = state.final_response
-    else:
-        workflow.status = "failed"
-        message = "The run completed but no final response was produced."
-
-    # Clear any pending action
+    workflow = await db.get(Workflow, state.workflow_id)
+    workflow.status = _final_status(state)
     workflow.pending_action = None
 
-    await db.flush()
+    db.add(
+        MessageModel(
+            conversation_id=state.conversation_id,
+            role="assistant",
+            content=message,
+        )
+    )
+    await db.commit()
 
-    # Return the final message
-    return {
-        "final_response": message,
-    }
+    return {"final_response": message}
