@@ -2,6 +2,9 @@
 """Each provider must accept the tool history that the agent node sends."""
 import json
 
+from ollama import Message as OllamaMessage
+
+from app.ai.ollama_provider import _to_ollama_message
 from app.ai.openai_provider import _to_openai_message
 
 
@@ -36,3 +39,19 @@ def test_openai_plain_messages_are_untouched():
     message = {"role": "user", "content": "Hi"}
 
     assert _to_openai_message(message) == message
+
+
+def test_ollama_developer_prompt_becomes_a_system_message():
+    converted = _to_ollama_message({"role": "developer", "content": "Guidelines"})
+
+    assert converted == {"role": "system", "content": "Guidelines"}
+
+
+def test_ollama_accepts_tool_calls_and_results():
+    call = OllamaMessage(**_to_ollama_message(TOOL_CALL_MESSAGE))
+    result = _to_ollama_message(
+        {"role": "tool", "content": "[]", "tool_call_id": "call_a"}
+    )
+
+    assert call.tool_calls[0].function.arguments == {"query": "resume"}
+    assert result == {"role": "tool", "content": "[]"}

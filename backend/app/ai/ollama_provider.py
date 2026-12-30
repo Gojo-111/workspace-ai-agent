@@ -1,11 +1,22 @@
 # backend/app/ai/ollama_provider.py
-import json
 from typing import Any, AsyncIterator, Dict, List, Optional
 
 from ollama import AsyncClient
 
 from app.config.settings import settings
 from app.ai.provider import LLMProvider
+
+
+def _to_ollama_message(message: Dict[str, Any]) -> Dict[str, Any]:
+    """
+    Ollama has no "developer" role, and matches tool results by order instead of ID.
+    """
+    converted = {k: v for k, v in message.items() if k != "tool_call_id"}
+
+    if converted["role"] == "developer":
+        converted["role"] = "system"
+
+    return converted
 
 
 class OllamaProvider(LLMProvider):
@@ -24,7 +35,7 @@ class OllamaProvider(LLMProvider):
         """Generate a non‑streaming response from Ollama."""
         params: Dict[str, Any] = {
             "model": kwargs.get("model", "llama3.2"),
-            "messages": messages,
+            "messages": [_to_ollama_message(m) for m in messages],
             "stream": False,
             "options": {
                 "temperature": kwargs.get("temperature", 0.7),
@@ -67,7 +78,7 @@ class OllamaProvider(LLMProvider):
         """Stream a response from Ollama, yielding content chunks as they arrive."""
         params: Dict[str, Any] = {
             "model": kwargs.get("model", "llama3.2"),
-            "messages": messages,
+            "messages": [_to_ollama_message(m) for m in messages],
             "stream": True,
             "options": {
                 "temperature": kwargs.get("temperature", 0.7),
