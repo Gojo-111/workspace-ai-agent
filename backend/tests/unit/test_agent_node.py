@@ -1,0 +1,93 @@
+# backend/tests/unit/test_agent_node.py
+from unittest.mock import AsyncMock, patch
+from uuid import uuid4
+
+from app.agent.nodes.agent import LLM_ERROR_MESSAGE, agent_node
+from app.agent.state import AgentState, Message, ToolCall
+
+
+def make_state(**kwargs) -> AgentState:
+    kwargs.setdefault("messages", [Message(role="user", content="Find my resume")])
+    return AgentState(user_id=uuid4(), **kwargs)
+
+
+def llm_tool_call(name: str = "drive_search", id: str = "call_a", **arguments) -> dict:
+    return {
+        "id": id,
+        "type": "function",
+        "function": {"name": name, "arguments": arguments},
+    }
+
+
+async def run_agent(state: AgentState, response) -> tuple[dict, list]:
+    """Run the node against a fake LLM. Returns its update and what the LLM was sent."""
+    provider = AsyncMock()
+    provider.generate.side_effect = [response]
+
+    with patch("app.agent.nodes.agent.get_provider", return_value=provider):
+        update = await agent_node(state)
+
+    return update, provider.generate.call_args.kwargs["messages"]
+
+
+async def test_plain_answer_is_the_final_response():
+    update, _ = await run_agent(make_state(), {"content": "Hello!"})
+
+    assert update["final_response"] == "Hello!"
+    assert update["tool_calls"] == []
+
+
+async def test_tool_call_wins_over_accompanying_text():
+    update, _ = await run_agent(
+        make_state(),
+        {"content": "Let me look.", "tool_calls": [llm_tool_call(query="resume")]},
+    )
+
+    assert "final_response" not in update
+    assert update["tool_calls"][0].name == "drive_search"
+    assert update["iteration"] == 1
+    assert update["messages"][-1].content == "Let me look."
+
+
+async def test_only_the_first_tool_call_is_kept():
+    """A second call must not slip through next to one that policy_check allowed."""
+    update, _ = await run_agent(
+        make_state(),
+        {
+            "content": None,
+            "tool_calls": [
+                llm_tool_call("drive_search", id="call_a", query="resume"),
+                llm_tool_call("gmail_send_message", id="call_b", to="x@example.com"),
+            ],
+        },
+    )
+
+    assert [call.id for call in update["tool_calls"]] == ["call_a"]
+    assert [call.id for call in update["messages"][-1].tool_calls] == ["call_a"]
+
+
+async def test_llm_sees_previous_tool_calls_and_results():
+    call = ToolCall(id="call_a", name="drive_search", arguments={"query": "resume"})
+    state = make_state(
+        messages=[
+            Message(role="user", content="Find my resume"),
+            Message(role="assistant", content="", tool_calls=[call]),
+            Message(role="tool", content='[{"id": "f1"}]', tool_call_id="call_a"),
+        ]
+    )
+
+    _, sent = await run_agent(state, {"content": "Found it."})
+
+    assert sent[-2]["tool_calls"][0]["function"]["name"] == "drive_search"
+    assert sent[-1] == {
+        "role": "tool",
+        "content": '[{"id": "f1"}]',
+        "tool_call_id": "call_a",
+    }
+
+
+async def test_llm_failure_is_not_shown_to_the_user():
+    update, _ = await run_agent(make_state(), RuntimeError("secret internal detail"))
+
+    assert update["final_response"] == LLM_ERROR_MESSAGE
+    assert update["error"] == "secret internal detail"
