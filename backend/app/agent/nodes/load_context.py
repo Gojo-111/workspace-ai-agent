@@ -12,14 +12,11 @@ from app.agent.state import AgentState, Message
 from app.models.conversation import Conversation
 from app.models.message import Message as MessageModel
 from app.models.workflow import Workflow, WorkflowStatus
+from app.services.conversation_service import get_conversation
 
 
 # What the extension may tell us about the active tab. Anything else is dropped.
 CONTEXT_FIELDS = ("application", "document_id", "sheet_id", "email_id", "title", "url")
-
-
-class ConversationNotFoundError(LookupError):
-    """The conversation doesn't exist, was deleted, or belongs to someone else."""
 
 
 async def _get_or_create_conversation(
@@ -33,19 +30,7 @@ async def _get_or_create_conversation(
         await db.flush()
         return conversation
 
-    result = await db.execute(
-        select(Conversation).where(
-            Conversation.id == conversation_id,
-            Conversation.user_id == user_id,
-            Conversation.deleted_at.is_(None),
-        )
-    )
-    conversation = result.scalar_one_or_none()
-
-    if conversation is None:
-        raise ConversationNotFoundError("Conversation not found")
-
-    return conversation
+    return await get_conversation(db, user_id, conversation_id)
 
 
 async def _load_history(db: AsyncSession, conversation_id: UUID) -> List[Message]:
