@@ -4,6 +4,7 @@ Runs the real graph, with real nodes and a real database.
 
 Only the two things outside our control are faked: the LLM and the Google calls.
 """
+import json
 from unittest.mock import AsyncMock
 
 import pytest
@@ -78,6 +79,8 @@ async def test_no_tool_response(db_session, llm, run):
         ("user", "What is 10 + 10?"),
         ("assistant", "20"),
     }
+    [response] = [m for m in messages if m.role == "assistant"]
+    assert workflow.response_message_id == response.id
 
 
 async def test_multi_tool_chain(llm, run, fake_tool):
@@ -94,6 +97,7 @@ async def test_multi_tool_chain(llm, run, fake_tool):
 
     assert result["final_response"] == "Found resume.pdf."
     assert [s["tool"] for s in workflow.steps] == ["drive_search", "drive_get_file"]
+    assert workflow.steps[1]["ids"] == {"file_id": "f1"}
     assert get_file.call_args.args[2] == {"file_id": "f1"}
 
     # The last LLM call saw both results
@@ -102,6 +106,32 @@ async def test_multi_tool_chain(llm, run, fake_tool):
         "user", "assistant", "tool", "assistant", "tool",
     ]
     assert "resume.pdf" in sent[-1]["content"]
+
+
+async def test_nothing_the_agent_read_is_kept_after_the_run(llm, run, fake_tool):
+    fake_tool(
+        "docs_get",
+        AsyncMock(return_value={"document_id": "d1", "content": "SECRET SALARY"}),
+    )
+    llm.side_effect = [call("docs_get", document_id="d1"), answer("It's about pay.")]
+
+    _, workflow = await run("Summarize my document")
+
+    assert "SECRET" not in json.dumps(workflow.steps)
+    assert workflow.steps[0]["ids"] == {"document_id": "d1"}
+
+
+async def test_a_paused_run_keeps_what_it_needs_to_continue(llm, run, fake_tool):
+    fake_tool("docs_get", AsyncMock(return_value={"content": "The report"}))
+    llm.side_effect = [
+        call("docs_get", document_id="d1"),
+        call("gmail_send_message", **EMAIL),
+    ]
+
+    _, workflow = await run("Email my manager about the report")
+
+    assert workflow.status == WorkflowStatus.AWAITING_APPROVAL
+    assert workflow.steps[0]["result"] == {"content": "The report"}
 
 
 async def test_sending_pauses_until_the_user_approves(llm, run, fake_tool):
