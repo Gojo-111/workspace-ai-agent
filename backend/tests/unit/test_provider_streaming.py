@@ -2,8 +2,10 @@
 """A tool call must come out of a stream exactly like it does out of generate()."""
 from unittest.mock import AsyncMock, patch
 
+from ollama import ChatResponse
 from openai.types.chat import ChatCompletionChunk
 
+from app.ai.ollama_provider import OllamaProvider
 from app.ai.openai_provider import OpenAIProvider
 
 
@@ -72,3 +74,20 @@ async def test_openai_parallel_tool_calls_are_not_mixed_up():
 
     assert items[-1]["tool_calls"][0] == SEARCH_CALL
     assert items[-1]["tool_calls"][1]["function"]["name"] == "docs_get"
+
+
+async def test_ollama_tool_call_comes_after_the_text():
+    function = {"name": "drive_search", "arguments": {"query": "resume"}}
+    chunks = [
+        ChatResponse(message={"role": "assistant", "content": "Let me look."}),
+        ChatResponse(message={"role": "assistant", "tool_calls": [{"function": function}]}),
+    ]
+
+    with patch("app.ai.ollama_provider.AsyncClient") as client_class:
+        client_class.return_value.chat = AsyncMock(return_value=as_stream(chunks))
+        items = [item async for item in OllamaProvider().stream(messages=[])]
+
+    assert items == [
+        "Let me look.",
+        {"content": "Let me look.", "tool_calls": [{**SEARCH_CALL, "id": "call_0"}]},
+    ]
