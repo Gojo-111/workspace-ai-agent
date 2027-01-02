@@ -2,7 +2,7 @@
 import asyncio
 import json
 from datetime import datetime, timezone
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, Tuple
 from uuid import UUID
 
 from langgraph.runtime import Runtime
@@ -16,6 +16,7 @@ from app.agent.errors import (
     http_status,
     is_temporary,
 )
+from app.agent.events import EventType, RunEvent
 from app.agent.limits import MAX_VALIDATION_RETRIES
 from app.agent.state import AgentState, ToolCall, tool_message
 from app.agent.tools.registry import get_tool_implementation
@@ -93,19 +94,22 @@ async def _save_step(
     await db.commit()
 
 
-async def tool_executor_node(
+FAILED: Dict[str, Any] = {"status": "failed", "result": None}
+
+
+async def _execute(
     state: AgentState,
-    runtime: Runtime[AgentContext],
-) -> Dict[str, Any]:
+    db: AsyncSession,
+    tool_call: ToolCall,
+) -> Tuple[Dict[str, Any], Dict[str, Any]]:
     """
     Execute the tool call that was cleared by policy_check or by the user.
 
     The result goes back to the agent as a message. So do invalid arguments, a
     limited number of times. Any other error ends the run.
-    """
-    db = runtime.context.db
-    tool_call = state.tool_calls[0]
 
+    Returns the state update, and the outcome to show in the frontend.
+    """
     try:
         result = await _run_tool(db, state.user_id, tool_call)
     except ValidationError as exc:
@@ -123,7 +127,7 @@ async def tool_executor_node(
                 "tool_calls": [],
                 "error": problem,
                 "final_response": INVALID_ARGUMENTS_MESSAGE,
-            }
+            }, FAILED
 
         return {
             "tool_calls": [],
@@ -132,7 +136,7 @@ async def tool_executor_node(
                 *state.messages,
                 tool_message(tool_call.id, {"error": problem}),
             ],
-        }
+        }, FAILED
     except Exception as exc:
         await _save_step(
             db,
@@ -145,7 +149,7 @@ async def tool_executor_node(
             "tool_calls": [],
             "error": str(exc),
             "final_response": friendly_tool_error(tool_call.name, exc),
-        }
+        }, FAILED
 
     # Google can return values that JSON can't store, like dates
     result = json.loads(json.dumps(result, default=str))
@@ -155,4 +159,23 @@ async def tool_executor_node(
         "tool_calls": [],
         "validation_failures": 0,
         "messages": [*state.messages, tool_message(tool_call.id, result)],
-    }
+    }, {"status": "completed", "result": result}
+
+
+async def tool_executor_node(
+    state: AgentState,
+    runtime: Runtime[AgentContext],
+) -> Dict[str, Any]:
+    """Execute the cleared tool call, and tell the frontend before and after."""
+    tool_call = state.tool_calls[0]
+    label = {"id": tool_call.id, "tool": tool_call.name}
+
+    runtime.stream_writer(
+        RunEvent(EventType.TOOL_STARTED, {**label, "arguments": tool_call.arguments})
+    )
+
+    update, outcome = await _execute(state, runtime.context.db, tool_call)
+
+    runtime.stream_writer(RunEvent(EventType.TOOL_COMPLETED, {**label, **outcome}))
+
+    return update

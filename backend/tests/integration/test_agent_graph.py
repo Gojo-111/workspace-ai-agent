@@ -116,6 +116,15 @@ async def test_multi_tool_chain(llm, run, fake_tool):
     assert workflow.steps[1]["ids"] == {"file_id": "f1"}
     assert get_file.call_args.args[2] == {"file_id": "f1"}
 
+    tool_events = [e for e in run.events if e.type.startswith("tool.")]
+    assert [(e.type, e.data["tool"]) for e in tool_events] == [
+        ("tool.started", "drive_search"),
+        ("tool.completed", "drive_search"),
+        ("tool.started", "drive_get_file"),
+        ("tool.completed", "drive_get_file"),
+    ]
+    assert tool_events[1].data["result"] == [{"id": "f1"}]
+
     # The last LLM call saw both results
     sent = llm.call_args.kwargs["messages"]
     assert [m["role"] for m in sent[2:]] == [
@@ -234,6 +243,7 @@ async def test_tool_failure_ends_the_run_politely(llm, run, fake_tool):
 
     assert "Google Drive" in result["final_response"]
     assert "internal detail" not in str(run.events)
+    assert run.events[-2].data["status"] == "failed"
     assert run.events[-1].type == "run.error"
     assert run.events[-1].data["message"] == result["final_response"]
     assert workflow.status == WorkflowStatus.FAILED
