@@ -183,3 +183,14 @@ async def test_someone_elses_run_looks_like_it_does_not_exist(
 
     assert [r.status_code for r in responses] == [404, 404]
     assert responses[0].json() == responses[1].json()
+
+
+async def test_eleventh_run_in_a_minute_is_refused(client, user, llm):
+    llm.side_effect = lambda **_: answer("Hi")
+
+    statuses = [
+        (await client.post(URL, json={"message": "Hi"})).status_code for _ in range(11)
+    ]
+
+    assert statuses == [200] * 10 + [429]
+    assert llm.call_count == 10

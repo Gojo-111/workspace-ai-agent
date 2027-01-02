@@ -116,16 +116,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
 
     This provides a general baseline protection for every endpoint.
 
-    Specific endpoint limits can be configured with:
-
-        limiter.add_rule(
-            "/api/v1/agent/runs",
-            limit=10,
-            window_seconds=60,
-        )
-
-    Phase 7 will have to configure the tighter agent-run limit without changing
-    this middleware.
+    Specific endpoint limits are configured with limiter.add_rule(), see main.py.
     """
 
     def __init__(

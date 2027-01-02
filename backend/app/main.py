@@ -30,6 +30,13 @@ rate_limiter = RateLimiter(
     default_window_seconds=60,
 )
 
+# One run can mean many LLM and Google calls
+rate_limiter.add_rule(
+    "/api/v1/agent/runs",
+    limit=10,
+    window_seconds=60,
+)
+
 
 app.add_middleware(
     RateLimitMiddleware,
