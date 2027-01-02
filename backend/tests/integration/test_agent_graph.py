@@ -18,35 +18,10 @@ from app.agent.nodes.policy_check_node import FORBIDDEN_MESSAGE
 from app.agent.state import AgentState, Message
 from app.models.message import Message as MessageModel
 from app.models.workflow import Workflow, WorkflowStatus
-from fakes import FakeLLM
+from fakes import answer, call
 
 
 EMAIL = {"to": "manager@example.com", "subject": "Report", "body": "It is delayed."}
-
-
-def answer(text: str) -> dict:
-    return {"content": text}
-
-
-def call(name: str, **arguments) -> dict:
-    return {
-        "content": None,
-        "tool_calls": [
-            {
-                "id": f"call_{name}",
-                "type": "function",
-                "function": {"name": name, "arguments": arguments},
-            }
-        ],
-    }
-
-
-@pytest.fixture
-def llm(monkeypatch) -> AsyncMock:
-    """A fake LLM. Set `llm.side_effect` to the responses it should give, in order."""
-    provider = FakeLLM()
-    monkeypatch.setattr("app.agent.nodes.agent.get_provider", lambda: provider)
-    return provider.respond
 
 
 @pytest.fixture

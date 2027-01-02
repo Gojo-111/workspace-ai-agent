@@ -21,3 +21,22 @@ class FakeLLM:
             yield word
 
         yield response
+
+
+def answer(text: str) -> dict:
+    """An LLM response that ends the run."""
+    return {"content": text}
+
+
+def call(name: str, **arguments) -> dict:
+    """An LLM response that asks for a tool."""
+    return {
+        "content": None,
+        "tool_calls": [
+            {
+                "id": f"call_{name}",
+                "type": "function",
+                "function": {"name": name, "arguments": arguments},
+            }
+        ],
+    }
