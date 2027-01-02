@@ -1,7 +1,8 @@
 # backend/app/agent/nodes/tool_executor.py
 import asyncio
 import json
-from typing import Any, Dict, Optional
+from datetime import datetime, timezone
+from typing import Any, Dict, Optional, Tuple
 from uuid import UUID
 
 from langgraph.runtime import Runtime
@@ -9,7 +10,13 @@ from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agent.context import AgentContext
-from app.agent.errors import friendly_tool_error, http_status, is_temporary
+from app.agent.errors import (
+    describe_type,
+    friendly_tool_error,
+    http_status,
+    is_temporary,
+)
+from app.agent.events import EventType, RunEvent
 from app.agent.limits import MAX_VALIDATION_RETRIES
 from app.agent.state import AgentState, ToolCall, tool_message
 from app.agent.tools.registry import get_tool_implementation
@@ -21,7 +28,7 @@ NETWORK_RETRY_DELAYS = (1.0, 3.0)
 
 # After a timeout or a 5xx we can't know whether the email went out. Trying again
 # could send it twice, so these are only retried when Google refused the request.
-SEND_TOOLS = {"gmail_send_message", "gmail_send_draft"}
+SEND_TOOLS = {"gmail_send_message"}
 
 
 def _should_retry(tool_name: str, exc: Exception) -> bool:
@@ -65,6 +72,7 @@ async def _save_step(
     tool_call: ToolCall,
     result: Any = None,
     error: Optional[str] = None,
+    error_type: Optional[str] = None,
 ) -> None:
     """Add this tool call to the run's history in workflows.steps."""
     workflow = await db.get(Workflow, workflow_id)
@@ -79,36 +87,47 @@ async def _save_step(
             "status": "failed" if error else "completed",
             "result": result,
             "error": error,
+            "error_type": error_type,
+            "finished_at": datetime.now(timezone.utc).isoformat(),
         },
     ]
     await db.commit()
 
 
-async def tool_executor_node(
+FAILED: Dict[str, Any] = {"status": "failed", "result": None}
+
+
+async def _execute(
     state: AgentState,
-    runtime: Runtime[AgentContext],
-) -> Dict[str, Any]:
+    db: AsyncSession,
+    tool_call: ToolCall,
+) -> Tuple[Dict[str, Any], Dict[str, Any]]:
     """
     Execute the tool call that was cleared by policy_check or by the user.
 
     The result goes back to the agent as a message. So do invalid arguments, a
     limited number of times. Any other error ends the run.
-    """
-    db = runtime.context.db
-    tool_call = state.tool_calls[0]
 
+    Returns the state update, and the outcome to show in the frontend.
+    """
     try:
         result = await _run_tool(db, state.user_id, tool_call)
     except ValidationError as exc:
         problem = _describe_invalid_arguments(exc)
-        await _save_step(db, state.workflow_id, tool_call, error=problem)
+        await _save_step(
+            db,
+            state.workflow_id,
+            tool_call,
+            error=problem,
+            error_type=describe_type(exc),
+        )
 
         if state.validation_failures >= MAX_VALIDATION_RETRIES:
             return {
                 "tool_calls": [],
                 "error": problem,
                 "final_response": INVALID_ARGUMENTS_MESSAGE,
-            }
+            }, FAILED
 
         return {
             "tool_calls": [],
@@ -117,14 +136,20 @@ async def tool_executor_node(
                 *state.messages,
                 tool_message(tool_call.id, {"error": problem}),
             ],
-        }
+        }, FAILED
     except Exception as exc:
-        await _save_step(db, state.workflow_id, tool_call, error=str(exc))
+        await _save_step(
+            db,
+            state.workflow_id,
+            tool_call,
+            error=str(exc),
+            error_type=describe_type(exc),
+        )
         return {
             "tool_calls": [],
             "error": str(exc),
             "final_response": friendly_tool_error(tool_call.name, exc),
-        }
+        }, FAILED
 
     # Google can return values that JSON can't store, like dates
     result = json.loads(json.dumps(result, default=str))
@@ -134,4 +159,23 @@ async def tool_executor_node(
         "tool_calls": [],
         "validation_failures": 0,
         "messages": [*state.messages, tool_message(tool_call.id, result)],
-    }
+    }, {"status": "completed", "result": result}
+
+
+async def tool_executor_node(
+    state: AgentState,
+    runtime: Runtime[AgentContext],
+) -> Dict[str, Any]:
+    """Execute the cleared tool call, and tell the frontend before and after."""
+    tool_call = state.tool_calls[0]
+    label = {"id": tool_call.id, "tool": tool_call.name}
+
+    runtime.stream_writer(
+        RunEvent(EventType.TOOL_STARTED, {**label, "arguments": tool_call.arguments})
+    )
+
+    update, outcome = await _execute(state, runtime.context.db, tool_call)
+
+    runtime.stream_writer(RunEvent(EventType.TOOL_COMPLETED, {**label, **outcome}))
+
+    return update

@@ -94,6 +94,7 @@ async def test_gives_up_after_three_attempts(
     assert "couldn't reach Google Drive" in update["final_response"]
     [step] = await saved_steps(db_session, state)
     assert step["status"] == "failed"
+    assert step["error_type"] == "HttpError 503"
 
 
 @pytest.mark.parametrize("status", [400, 401, 403])

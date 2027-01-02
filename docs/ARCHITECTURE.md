@@ -244,6 +244,7 @@ erDiagram
         string status
         json steps
         json pending_action
+        uuid response_message_id
         timestamp created_at
         timestamp deleted_at
     }
@@ -278,6 +279,11 @@ it, which tools it called, in what order, what each one returned, and (if someth
 needs approval) what action is currently waiting on the user. Once the agent produces a
 final answer, the run is done. Nothing about it gets re-run automatically, and nothing
 about it is a template someone can trigger again later.
+
+**What stays in `workflows` after a run.** While a run is active or paused, `steps` holds
+the full arguments and results of its tool calls. When it ends, everything except the tool
+names, statuses, times, and IDs is removed, see `SECURITY.md` section 10. The answer itself
+is an ordinary message, which `response_message_id` points to.
 
 **No `documents` table. No `embeddings` table. No vector database.** This is
 intentional, not an oversight.
@@ -759,15 +765,20 @@ long silent wait.
 
 **Event types:**
 
-| Event | Meaning |
-|---|---|
-| `run.started` | the run has begun |
-| `message.delta` | a chunk of the agent's text response (for streaming the reply word by word) |
-| `tool.started` | a tool call has begun (so the UI can show "searching Drive...") |
-| `tool.completed` | that tool call finished, with its result |
-| `confirmation.required` | the run is paused, waiting on the user |
-| `run.completed` | the run is done, final response delivered |
-| `run.error` | something unrecoverable happened |
+| Event | Meaning | Data |
+|---|---|---|
+| `run.started` | the run has begun | `run_id`, `conversation_id` |
+| `message.delta` | a chunk of the agent's text response (for streaming the reply word by word) | `text` |
+| `tool.started` | a tool call has begun (so the UI can show "searching Drive...") | `id`, `tool`, `arguments` |
+| `tool.completed` | that tool call finished, with its result | `id`, `tool`, `status`, `result` |
+| `confirmation.required` | the run is paused, waiting on the user | `run_id`, `action_id`, `tool`, `arguments` |
+| `run.completed` | the run is done, final response delivered | `run_id`, `status`, `message` |
+| `run.error` | the run failed, with a message for the user | `run_id`, `status`, `message` |
+
+The stream ends after `confirmation.required`, `run.completed` or `run.error`. Text can
+also arrive before a tool call ("Let me look for that"), so the `message` of the last event
+is the answer to keep, not all the deltas added up. While nothing happens, a comment line
+is sent every 15 seconds so that proxies don't close the connection.
 
 **Why SSE and not WebSockets:** the traffic here is one-directional (backend → frontend)
 for the vast majority of it, the only "reply" the frontend ever sends is a separate,
@@ -779,6 +790,12 @@ complexity of a full duplex WebSocket connection here.
 the run itself keeps going on the backend, it isn't tied to the connection staying
 open. The frontend can reconnect and ask `GET /api/v1/agent/runs/{run_id}` for the
 current state instead of losing the user's request entirely.
+
+This works because a run is a background task with its own database session
+(`app/services/run_service.py`), and the stream only reads the events it produces. It does
+live in the backend's memory though, so a restart cuts it off. Such a run is closed as
+failed by a check every five minutes (`app/services/cleanup.py`), once nothing has happened
+in it for 30 minutes.
 
 ---
 

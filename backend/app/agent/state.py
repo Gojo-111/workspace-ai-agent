@@ -6,6 +6,7 @@ from uuid import UUID
 from pydantic import BaseModel, Field
 
 from app.agent.policy_check import PolicyResult
+from app.models.workflow import WorkflowStatus
 
 
 class ToolCall(BaseModel):
@@ -52,4 +53,5 @@ class AgentState(BaseModel):
     validation_failures: int = 0  # tool calls in a row with invalid arguments
     error: Optional[str] = None  # internal detail, never shown to the user
     final_response: Optional[str] = None
+    status: Optional[WorkflowStatus] = None  # how the run ended, set by final_response
     iteration: int = 0  # tool calls requested so far

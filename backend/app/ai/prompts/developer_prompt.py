@@ -20,7 +20,6 @@ Sheets:
 
 Gmail:
 - Always use gmail_create_draft before gmail_send_message.
-- Send with gmail_send_message rather than gmail_send_draft, so the user can read the full email before approving it.
 - For gmail_search, use standard Gmail search syntax (from:, to:, subject:, etc.).
 - For emails with HTML content, set is_html=True.
 

@@ -145,11 +145,10 @@ def test_policy_check_gmail_create_draft_allowed():
 # Gmail tools - NEEDS_CONFIRMATION (send tools)
 # -------------------------------------------------------------------------
 
-def test_policy_check_gmail_send_draft_needs_confirmation():
+def test_policy_check_gmail_send_draft_forbidden():
+    """Its approval could only show a draft ID, never the email itself."""
     result = check_policy("gmail_send_draft")
-    assert result.decision == PolicyDecision.NEEDS_CONFIRMATION
-    assert result.needs_confirmation() is True
-    assert result.is_allowed() is False
+    assert result.decision == PolicyDecision.FORBIDDEN
 
 
 def test_policy_check_gmail_send_message_needs_confirmation():
@@ -272,7 +271,7 @@ def test_all_tools_have_correct_policy_decision():
             f"Tool '{tool_name}' has policy {policy}, expected ALLOWED or NEEDS_CONFIRMATION"
 
     # Verify send tools specifically
-    send_tools = ["gmail_send_draft", "gmail_send_message"]
+    send_tools = ["gmail_send_message"]
     for tool in send_tools:
         assert get_policy_decision(tool) == PolicyDecision.NEEDS_CONFIRMATION
 

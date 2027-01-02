@@ -1,10 +1,14 @@
 # backend/tests/unit/test_agent_node.py
-from unittest.mock import AsyncMock, patch
+from unittest.mock import patch
 from uuid import uuid4
+
+from langgraph.runtime import Runtime
 
 from app.agent.limits import MAX_ITERATIONS
 from app.agent.nodes.agent import LLM_ERROR_MESSAGE, STEP_LIMIT_MESSAGE, agent_node
+from app.agent.events import EventType, RunEvent
 from app.agent.state import AgentState, Message, ToolCall
+from fakes import FakeLLM
 
 
 def make_state(**kwargs) -> AgentState:
@@ -22,13 +26,21 @@ def llm_tool_call(name: str = "drive_search", id: str = "call_a", **arguments) -
 
 async def run_agent(state: AgentState, response) -> tuple[dict, list]:
     """Run the node against a fake LLM. Returns its update and what the LLM was sent."""
-    provider = AsyncMock()
-    provider.generate.side_effect = [response]
+    update, llm, _ = await stream_agent(state, response)
+    return update, llm.respond.call_args.kwargs["messages"]
 
-    with patch("app.agent.nodes.agent.get_provider", return_value=provider):
-        update = await agent_node(state)
 
-    return update, provider.generate.call_args.kwargs["messages"]
+async def stream_agent(
+    state: AgentState, response
+) -> tuple[dict, FakeLLM, list[RunEvent]]:
+    llm = FakeLLM()
+    llm.respond.side_effect = [response]
+    events: list[RunEvent] = []
+
+    with patch("app.agent.nodes.agent.get_provider", return_value=llm):
+        update = await agent_node(state, Runtime(stream_writer=events.append))
+
+    return update, llm, events
 
 
 async def test_plain_answer_is_the_final_response():
@@ -125,3 +137,11 @@ async def test_agent_can_still_answer_after_its_last_step():
     )
 
     assert update["final_response"] == "All done."
+
+
+async def test_answer_is_streamed_as_it_arrives():
+    update, _, events = await stream_agent(make_state(), {"content": "Here you go"})
+
+    assert {event.type for event in events} == {EventType.MESSAGE_DELTA}
+    assert [event.data["text"] for event in events] == ["Here ", "you ", "go"]
+    assert update["final_response"] == "Here you go"

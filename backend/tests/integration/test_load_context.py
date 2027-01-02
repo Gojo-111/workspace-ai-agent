@@ -4,11 +4,12 @@ from datetime import datetime, timezone
 import pytest
 from sqlalchemy import select
 
-from app.agent.nodes.load_context import ConversationNotFoundError, load_context
+from app.agent.nodes.load_context import load_context
 from app.agent.state import AgentState, Message
 from app.models.conversation import Conversation
 from app.models.message import Message as MessageModel
 from app.models.workflow import Workflow, WorkflowStatus
+from app.services.conversation_service import ConversationNotFoundError
 
 
 async def test_new_run_creates_conversation_workflow_and_message(

@@ -4,6 +4,7 @@ Runs the real graph, with real nodes and a real database.
 
 Only the two things outside our control are faked: the LLM and the Google calls.
 """
+import json
 from unittest.mock import AsyncMock
 
 import pytest
@@ -17,46 +18,32 @@ from app.agent.nodes.policy_check_node import FORBIDDEN_MESSAGE
 from app.agent.state import AgentState, Message
 from app.models.message import Message as MessageModel
 from app.models.workflow import Workflow, WorkflowStatus
+from fakes import answer, call
 
 
 EMAIL = {"to": "manager@example.com", "subject": "Report", "body": "It is delayed."}
 
 
-def answer(text: str) -> dict:
-    return {"content": text}
-
-
-def call(name: str, **arguments) -> dict:
-    return {
-        "content": None,
-        "tool_calls": [
-            {
-                "id": f"call_{name}",
-                "type": "function",
-                "function": {"name": name, "arguments": arguments},
-            }
-        ],
-    }
-
-
-@pytest.fixture
-def llm(monkeypatch) -> AsyncMock:
-    """A fake LLM. Set `llm.side_effect` to the responses it should give, in order."""
-    provider = AsyncMock()
-    monkeypatch.setattr("app.agent.nodes.agent.get_provider", lambda: provider)
-    return provider.generate
-
-
 @pytest.fixture
 def run(db_session, user_factory):
-    """Run the graph on a user message. Returns the final state and workflows row."""
+    """
+    Run the graph on a user message. Returns the final state and workflows row.
+
+    The events it sent are in `run.events`.
+    """
 
     async def run_graph(text: str) -> tuple[dict, Workflow]:
         user = await user_factory()
-        result = await build_agent_graph().ainvoke(
+        run_graph.events = []
+        async for mode, item in build_agent_graph().astream(
             AgentState(user_id=user.id, messages=[Message(role="user", content=text)]),
             context=AgentContext(db=db_session),
-        )
+            stream_mode=["custom", "values"],
+        ):
+            if mode == "custom":
+                run_graph.events.append(item)
+            else:
+                result = item
         workflow = await db_session.get(Workflow, result["workflow_id"])
         await db_session.refresh(workflow)
         return result, workflow
@@ -70,6 +57,11 @@ async def test_no_tool_response(db_session, llm, run):
     result, workflow = await run("What is 10 + 10?")
 
     assert result["final_response"] == "20"
+    assert [e.type for e in run.events] == [
+        "run.started", "message.delta", "run.completed",
+    ]
+    assert run.events[0].data["run_id"] == workflow.id
+    assert run.events[-1].data["message"] == "20"
     assert workflow.status == WorkflowStatus.COMPLETED
     assert workflow.steps == []
 
@@ -78,6 +70,8 @@ async def test_no_tool_response(db_session, llm, run):
         ("user", "What is 10 + 10?"),
         ("assistant", "20"),
     }
+    [response] = [m for m in messages if m.role == "assistant"]
+    assert workflow.response_message_id == response.id
 
 
 async def test_multi_tool_chain(llm, run, fake_tool):
@@ -94,7 +88,17 @@ async def test_multi_tool_chain(llm, run, fake_tool):
 
     assert result["final_response"] == "Found resume.pdf."
     assert [s["tool"] for s in workflow.steps] == ["drive_search", "drive_get_file"]
+    assert workflow.steps[1]["ids"] == {"file_id": "f1"}
     assert get_file.call_args.args[2] == {"file_id": "f1"}
+
+    tool_events = [e for e in run.events if e.type.startswith("tool.")]
+    assert [(e.type, e.data["tool"]) for e in tool_events] == [
+        ("tool.started", "drive_search"),
+        ("tool.completed", "drive_search"),
+        ("tool.started", "drive_get_file"),
+        ("tool.completed", "drive_get_file"),
+    ]
+    assert tool_events[1].data["result"] == [{"id": "f1"}]
 
     # The last LLM call saw both results
     sent = llm.call_args.kwargs["messages"]
@@ -102,6 +106,32 @@ async def test_multi_tool_chain(llm, run, fake_tool):
         "user", "assistant", "tool", "assistant", "tool",
     ]
     assert "resume.pdf" in sent[-1]["content"]
+
+
+async def test_nothing_the_agent_read_is_kept_after_the_run(llm, run, fake_tool):
+    fake_tool(
+        "docs_get",
+        AsyncMock(return_value={"document_id": "d1", "content": "SECRET SALARY"}),
+    )
+    llm.side_effect = [call("docs_get", document_id="d1"), answer("It's about pay.")]
+
+    _, workflow = await run("Summarize my document")
+
+    assert "SECRET" not in json.dumps(workflow.steps)
+    assert workflow.steps[0]["ids"] == {"document_id": "d1"}
+
+
+async def test_a_paused_run_keeps_what_it_needs_to_continue(llm, run, fake_tool):
+    fake_tool("docs_get", AsyncMock(return_value={"content": "The report"}))
+    llm.side_effect = [
+        call("docs_get", document_id="d1"),
+        call("gmail_send_message", **EMAIL),
+    ]
+
+    _, workflow = await run("Email my manager about the report")
+
+    assert workflow.status == WorkflowStatus.AWAITING_APPROVAL
+    assert workflow.steps[0]["result"] == {"content": "The report"}
 
 
 async def test_sending_pauses_until_the_user_approves(llm, run, fake_tool):
@@ -118,6 +148,9 @@ async def test_sending_pauses_until_the_user_approves(llm, run, fake_tool):
     # The user must see the literal email, not a summary (SECURITY.md section 9)
     assert workflow.pending_action["tool"] == "gmail_send_message"
     assert workflow.pending_action["arguments"] == EMAIL
+    assert run.events[-1].type == "confirmation.required"
+    assert run.events[-1].data["arguments"] == EMAIL
+    assert run.events[-1].data["action_id"] == workflow.pending_action["id"]
 
 
 async def test_injected_document_cannot_send_an_email(llm, run, fake_tool):
@@ -187,5 +220,8 @@ async def test_tool_failure_ends_the_run_politely(llm, run, fake_tool):
     result, workflow = await run("Find my resume")
 
     assert "Google Drive" in result["final_response"]
-    assert "internal detail" not in result["final_response"]
+    assert "internal detail" not in str(run.events)
+    assert run.events[-2].data["status"] == "failed"
+    assert run.events[-1].type == "run.error"
+    assert run.events[-1].data["message"] == result["final_response"]
     assert workflow.status == WorkflowStatus.FAILED

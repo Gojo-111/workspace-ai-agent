@@ -4,8 +4,9 @@ from typing import Any, Dict
 from langgraph.runtime import Runtime
 
 from app.agent.context import AgentContext
+from app.agent.events import EventType, RunEvent
+from app.agent.runs import close_run
 from app.agent.state import AgentState
-from app.models.message import Message as MessageModel
 from app.models.workflow import Workflow, WorkflowStatus
 
 
@@ -27,7 +28,7 @@ async def final_response_node(
     runtime: Runtime[AgentContext],
 ) -> Dict[str, Any]:
     """
-    Close out the run and save the agent's answer to the conversation.
+    Close out the run with the message the user will see.
 
     `state.error` only decides the status. It can hold internal details, so it is
     never used as the message.
@@ -36,16 +37,15 @@ async def final_response_node(
     message = state.final_response or FALLBACK_MESSAGE
 
     workflow = await db.get(Workflow, state.workflow_id)
-    workflow.status = _final_status(state)
-    workflow.pending_action = None
+    status = _final_status(state)
+    await close_run(db, workflow, status, message)
 
-    db.add(
-        MessageModel(
-            conversation_id=state.conversation_id,
-            role="assistant",
-            content=message,
+    failed = status == WorkflowStatus.FAILED
+    runtime.stream_writer(
+        RunEvent(
+            EventType.RUN_ERROR if failed else EventType.RUN_COMPLETED,
+            {"run_id": workflow.id, "status": status, "message": message},
         )
     )
-    await db.commit()
 
-    return {"final_response": message}
+    return {"final_response": message, "status": status}

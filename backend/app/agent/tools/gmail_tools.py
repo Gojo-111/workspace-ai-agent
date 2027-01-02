@@ -9,7 +9,6 @@ from app.google.gmail import (
     search as gmail_search,
     get as gmail_get,
     create_draft as gmail_create_draft,
-    send_draft as gmail_send_draft,
     send_message as gmail_send_message,
 )
 
@@ -35,10 +34,6 @@ class GmailCreateDraftArgs(BaseModel):
     cc: Optional[str] = Field(default=None, description="CC recipient(s), comma-separated if multiple")
     bcc: Optional[str] = Field(default=None, description="BCC recipient(s), comma-separated if multiple")
     is_html: bool = Field(default=False, description="Set to True if body contains HTML")
-
-
-class GmailSendDraftArgs(BaseModel):
-    draft_id: str = Field(description="The ID of the draft to send")
 
 
 class GmailSendMessageArgs(BaseModel):
@@ -91,16 +86,6 @@ async def gmail_create_draft_tool(
         validated.bcc,
         validated.is_html,
     )
-
-
-async def gmail_send_draft_tool(
-    db: AsyncSession,
-    user_id: UUID,
-    args: Dict[str, Any],
-) -> Dict[str, Any]:
-    """Send an existing draft."""
-    validated = GmailSendDraftArgs(**args)
-    return await gmail_send_draft(db, user_id, validated.draft_id)
 
 
 async def gmail_send_message_tool(
@@ -160,12 +145,6 @@ GMAIL_CREATE_DRAFT_TOOL_DEF = _make_llm_tool_def(
     args_model=GmailCreateDraftArgs,
 )
 
-GMAIL_SEND_DRAFT_TOOL_DEF = _make_llm_tool_def(
-    name="gmail_send_draft",
-    description="Send an existing draft by its ID. This is the final step after draft creation.",
-    args_model=GmailSendDraftArgs,
-)
-
 GMAIL_SEND_MESSAGE_TOOL_DEF = _make_llm_tool_def(
     name="gmail_send_message",
     description="Send an email directly. This tool requires user confirmation (policy_check will enforce it).",
@@ -189,10 +168,6 @@ GMAIL_TOOLS = {
     "gmail_create_draft": {
         "implementation": gmail_create_draft_tool,
         "definition": GMAIL_CREATE_DRAFT_TOOL_DEF,
-    },
-    "gmail_send_draft": {
-        "implementation": gmail_send_draft_tool,
-        "definition": GMAIL_SEND_DRAFT_TOOL_DEF,
     },
     "gmail_send_message": {
         "implementation": gmail_send_message_tool,

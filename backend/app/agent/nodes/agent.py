@@ -2,6 +2,10 @@
 import json
 from typing import Any, Dict, List, Optional
 
+from langgraph.runtime import Runtime
+
+from app.agent.context import AgentContext
+from app.agent.events import EventType, RunEvent
 from app.agent.limits import MAX_ITERATIONS
 from app.agent.state import AgentState, Message, ToolCall
 from app.agent.tools.registry import get_all_tool_definitions
@@ -96,7 +100,29 @@ def _parse_tool_call(response: Dict[str, Any], iteration: int) -> Optional[ToolC
     )
 
 
-async def agent_node(state: AgentState) -> Dict[str, Any]:
+async def _ask_llm(
+    state: AgentState,
+    runtime: Runtime[AgentContext],
+) -> Dict[str, Any]:
+    """Send the LLM's text to the frontend as it arrives. Returns the full response."""
+    response: Dict[str, Any] = {}
+
+    async for item in get_provider().stream(
+        messages=_build_messages(state),
+        tools=get_all_tool_definitions(),
+    ):
+        if isinstance(item, str):
+            runtime.stream_writer(RunEvent(EventType.MESSAGE_DELTA, {"text": item}))
+        else:
+            response = item
+
+    return response
+
+
+async def agent_node(
+    state: AgentState,
+    runtime: Runtime[AgentContext],
+) -> Dict[str, Any]:
     """
     The reasoning and tool selection node.
 
@@ -104,10 +130,7 @@ async def agent_node(state: AgentState) -> Dict[str, Any]:
     tools. Returns either a final answer or one requested tool call.
     """
     try:
-        response = await get_provider().generate(
-            messages=_build_messages(state),
-            tools=get_all_tool_definitions(),
-        )
+        response = await _ask_llm(state, runtime)
         tool_call = _parse_tool_call(response, state.iteration)
     except Exception as e:
         # LLM provider failed. Return a friendly error.

@@ -17,7 +17,7 @@ from googleapiclient.errors import HttpError
 from app.google.drive import search as drive_search, get_file as drive_get_file
 from app.google.docs import get as docs_get, create as docs_create, update as docs_update
 from app.google.sheets import get as sheets_get, create as sheets_create, update as sheets_update, analyze as sheets_analyze
-from app.google.gmail import search as gmail_search, get as gmail_get, create_draft, send_draft, send_message
+from app.google.gmail import search as gmail_search, get as gmail_get, create_draft, send_message
 
 
 # -------------------------------------------------------------------------
@@ -505,30 +505,6 @@ async def test_gmail_create_draft_success(mock_db, user_id):
         body = call_args[1]["body"]
         assert "message" in body
         assert "raw" in body["message"]
-
-
-@pytest.mark.asyncio
-async def test_gmail_send_draft_success(mock_db, user_id):
-    with patch("app.google.gmail.get_google_client") as mock_get_client:
-        mock_drafts = MagicMock()
-        mock_drafts.send.return_value.execute.return_value = {
-            "id": "sent789",
-            "threadId": "th789",
-        }
-        mock_users = MagicMock()
-        mock_users.drafts.return_value = mock_drafts
-        mock_client = MagicMock()
-        mock_client.users.return_value = mock_users
-        mock_get_client.return_value = mock_client
-
-        result = await send_draft(mock_db, user_id, "draft456")
-
-        assert result["message_id"] == "sent789"
-        assert result["thread_id"] == "th789"
-        mock_drafts.send.assert_called_once_with(
-            userId="me",
-            body={"id": "draft456"},
-        )
 
 
 @pytest.mark.asyncio

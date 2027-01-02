@@ -1,11 +1,11 @@
 # backend/app/ai/openai_provider.py
 import json
-from typing import Any, AsyncIterator, Dict, List, Optional
+from typing import Any, AsyncIterator, Dict, List, Optional, Union
 
 from openai import AsyncOpenAI
 
 from app.config.settings import settings
-from app.ai.provider import LLMProvider
+from app.ai.provider import LLMProvider, parse_arguments
 
 
 def _to_openai_message(message: Dict[str, Any]) -> Dict[str, Any]:
@@ -68,7 +68,7 @@ class OpenAIProvider(LLMProvider):
                     "type": tc.type,
                     "function": {
                         "name": tc.function.name,
-                        "arguments": json.loads(tc.function.arguments),
+                        "arguments": parse_arguments(tc.function.arguments),
                     },
                 }
                 for tc in message.tool_calls
@@ -81,8 +81,8 @@ class OpenAIProvider(LLMProvider):
         messages: List[Dict[str, str]],
         tools: Optional[List[Dict[str, Any]]] = None,
         **kwargs: Any,
-    ) -> AsyncIterator[str]:
-        """Stream a response from OpenAI, yielding content chunks as they arrive."""
+    ) -> AsyncIterator[Union[str, Dict[str, Any]]]:
+        """Stream text chunks from OpenAI, then the complete response."""
         params: Dict[str, Any] = {
             "model": kwargs.get("model", "gpt-4o-mini"),
             "messages": [_to_openai_message(m) for m in messages],
@@ -97,7 +97,42 @@ class OpenAIProvider(LLMProvider):
 
         stream = await self.client.chat.completions.create(**params)
 
+        text = ""
+        tool_calls: Dict[int, Dict[str, str]] = {}
+
         async for chunk in stream:
+            if not chunk.choices:
+                continue
+
             delta = chunk.choices[0].delta
             if delta.content:
+                text += delta.content
                 yield delta.content
+
+            # A tool call arrives in pieces: first its ID and name, then its
+            # arguments a few characters at a time
+            for piece in delta.tool_calls or []:
+                call = tool_calls.setdefault(
+                    piece.index, {"id": "", "name": "", "arguments": ""}
+                )
+                call["id"] = piece.id or call["id"]
+                if piece.function:
+                    call["name"] = piece.function.name or call["name"]
+                    call["arguments"] += piece.function.arguments or ""
+
+        result: Dict[str, Any] = {"content": text or None}
+
+        if tool_calls:
+            result["tool_calls"] = [
+                {
+                    "id": call["id"],
+                    "type": "function",
+                    "function": {
+                        "name": call["name"],
+                        "arguments": parse_arguments(call["arguments"]),
+                    },
+                }
+                for _, call in sorted(tool_calls.items())
+            ]
+
+        yield result

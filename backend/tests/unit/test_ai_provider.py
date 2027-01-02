@@ -157,7 +157,7 @@ async def test_openai_provider_stream_yields_chunks():
         ):
             chunks.append(chunk)
 
-        assert chunks == ["Hello", " world", "!"]
+        assert chunks == ["Hello", " world", "!", {"content": "Hello world!"}]
 
 
 @pytest.mark.asyncio
@@ -236,4 +236,6 @@ async def test_ollama_provider_stream_yields_chunks():
         ):
             chunks.append(chunk)
 
-        assert chunks == ["Hello", " from", " Ollama"]
+        assert chunks == [
+            "Hello", " from", " Ollama", {"content": "Hello from Ollama"}
+        ]

@@ -1,3 +1,6 @@
+from contextlib import asynccontextmanager
+from unittest.mock import AsyncMock
+
 import pytest
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
@@ -7,11 +10,13 @@ from sqlalchemy.ext.asyncio import (
     create_async_engine,
 )
 
+from app.agent.tools.registry import ALL_TOOLS
 from app.database.base import Base
-from app.database.session import get_db
+from app.database.session import get_db, get_session_factory
 from app.models.user import User
-from app.main import app
+from app.main import app, rate_limiter
 from app.config.settings import settings
+from fakes import FakeLLM
 
 
 test_engine = create_async_engine(
@@ -63,14 +68,47 @@ async def db_session() -> AsyncSession:
         await transaction.rollback()
 
 
+@pytest.fixture
+def session_factory(db_session: AsyncSession):
+    """Make background runs use the test's session, so they are rolled back too."""
+
+    @asynccontextmanager
+    async def factory():
+        yield db_session
+
+    return factory
+
+
+@pytest.fixture
+def llm(monkeypatch) -> AsyncMock:
+    """A fake LLM. Set `llm.side_effect` to the responses it should give, in order."""
+    provider = FakeLLM()
+    monkeypatch.setattr("app.agent.nodes.agent.get_provider", lambda: provider)
+    return provider.respond
+
+
+@pytest.fixture
+def fake_tool(monkeypatch):
+    """Replace what a registered tool does, so nothing ever reaches Google."""
+
+    def replace(name: str, implementation) -> None:
+        monkeypatch.setitem(
+            ALL_TOOLS, name, {**ALL_TOOLS[name], "implementation": implementation}
+        )
+
+    return replace
+
+
 @pytest_asyncio.fixture
-async def client(db_session: AsyncSession) -> AsyncClient:
+async def client(db_session: AsyncSession, session_factory) -> AsyncClient:
     """Provide an async HTTP client using the test database."""
 
     async def override_get_db():
         yield db_session
 
     app.dependency_overrides[get_db] = override_get_db
+    app.dependency_overrides[get_session_factory] = lambda: session_factory
+    rate_limiter.requests.clear()
 
     transport = ASGITransport(app=app)
 

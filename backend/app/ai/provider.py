@@ -1,6 +1,23 @@
 # backend/app/ai/provider.py
+import json
 from abc import ABC, abstractmethod
-from typing import Any, AsyncIterator, Dict, List, Optional
+from typing import Any, AsyncIterator, Dict, List, Mapping, Optional, Union
+
+
+def parse_arguments(raw: Any) -> Dict[str, Any]:
+    """
+    Read the arguments of a tool call, which the LLM can get wrong.
+
+    Anything unreadable becomes empty arguments. The tool's schema then rejects the
+    call, and the agent is told what's missing instead of the whole run failing.
+    """
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except json.JSONDecodeError:
+            return {}
+
+    return dict(raw) if isinstance(raw, Mapping) else {}
 
 
 class LLMProvider(ABC):
@@ -36,7 +53,7 @@ class LLMProvider(ABC):
         messages: List[Dict[str, str]],
         tools: Optional[List[Dict[str, Any]]] = None,
         **kwargs: Any,
-    ) -> AsyncIterator[str]:
+    ) -> AsyncIterator[Union[str, Dict[str, Any]]]:
         """
         Stream a response incrementally.
 
@@ -46,6 +63,8 @@ class LLMProvider(ABC):
             **kwargs: Provider-specific options.
 
         Yields:
-            Text chunks as they become available.
+            Text chunks (str) as they become available, then exactly one dict with the
+            complete response, in the same shape that generate() returns. Tool calls
+            are only in that last item, they're useless until they are complete.
         """
         pass
