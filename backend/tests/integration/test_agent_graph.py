@@ -175,6 +175,7 @@ async def test_sending_pauses_until_the_user_approves(llm, run, fake_tool):
     assert workflow.pending_action["arguments"] == EMAIL
     assert run.events[-1].type == "confirmation.required"
     assert run.events[-1].data["arguments"] == EMAIL
+    assert run.events[-1].data["action_id"] == workflow.pending_action["id"]
 
 
 async def test_injected_document_cannot_send_an_email(llm, run, fake_tool):
