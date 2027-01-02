@@ -202,6 +202,13 @@ its own:
 persist is conversation history itself (`messages`), which can include a summary of
 something sensitive if that's what the user asked for, expected, not a leak.
 
+🔒 **A run's content is removed when the run ends.** While a run is active or paused,
+`workflows.steps` holds what the tools were given and returned, because a paused run needs
+it to continue. As soon as the run ends, only the tool names, statuses, times, and file or
+message IDs are kept (`app/agent/redaction.py`). Runs cut off by a crash or a restart are
+closed and stripped too, by a check every five minutes. A run waiting for approval keeps
+its content until the user answers.
+
 🔒 **Never logged, anywhere:** OAuth tokens, API keys, session cookie values, full
 email/document bodies. Logs and `audit_logs` record the *fact* of an action
 (`"gmail.send attempted, run_id=X"`) with metadata, not the content.
