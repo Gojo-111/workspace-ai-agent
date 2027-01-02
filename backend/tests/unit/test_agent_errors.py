@@ -4,7 +4,7 @@ import pytest
 from googleapiclient.errors import HttpError
 from httplib2 import Response
 
-from app.agent.errors import friendly_tool_error, is_temporary
+from app.agent.errors import describe_type, friendly_tool_error, is_temporary
 from app.google.client_factory import GoogleNotConnectedError
 
 
@@ -50,6 +50,11 @@ def test_user_gets_a_helpful_message_without_internals(exc, expected):
 
     assert expected in message
     assert "internal detail" not in message
+
+
+def test_error_type_never_contains_the_message():
+    assert describe_type(google_error(403)) == "HttpError 403"
+    assert describe_type(ValueError("internal detail")) == "ValueError"
 
 
 def test_user_is_told_to_check_after_an_unclear_send():

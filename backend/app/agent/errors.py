@@ -26,6 +26,19 @@ def http_status(exc: Exception) -> int | None:
     return None
 
 
+def describe_type(exc: Exception) -> str:
+    """
+    Name an error without its message, like "HttpError 403".
+
+    The message can contain a search query or part of a document. This can't, so
+    it's safe to log and to keep.
+    """
+    status = http_status(exc)
+    name = type(exc).__name__
+
+    return f"{name} {status}" if status else name
+
+
 def is_temporary(exc: Exception) -> bool:
     """Whether trying again later could work (rate limit, outage, bad network)."""
     if http_status(exc) in TEMPORARY_STATUSES:

@@ -1,6 +1,7 @@
 # backend/app/agent/nodes/tool_executor.py
 import asyncio
 import json
+from datetime import datetime, timezone
 from typing import Any, Dict, Optional
 from uuid import UUID
 
@@ -9,7 +10,12 @@ from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agent.context import AgentContext
-from app.agent.errors import friendly_tool_error, http_status, is_temporary
+from app.agent.errors import (
+    describe_type,
+    friendly_tool_error,
+    http_status,
+    is_temporary,
+)
 from app.agent.limits import MAX_VALIDATION_RETRIES
 from app.agent.state import AgentState, ToolCall, tool_message
 from app.agent.tools.registry import get_tool_implementation
@@ -65,6 +71,7 @@ async def _save_step(
     tool_call: ToolCall,
     result: Any = None,
     error: Optional[str] = None,
+    error_type: Optional[str] = None,
 ) -> None:
     """Add this tool call to the run's history in workflows.steps."""
     workflow = await db.get(Workflow, workflow_id)
@@ -79,6 +86,8 @@ async def _save_step(
             "status": "failed" if error else "completed",
             "result": result,
             "error": error,
+            "error_type": error_type,
+            "finished_at": datetime.now(timezone.utc).isoformat(),
         },
     ]
     await db.commit()
@@ -101,7 +110,13 @@ async def tool_executor_node(
         result = await _run_tool(db, state.user_id, tool_call)
     except ValidationError as exc:
         problem = _describe_invalid_arguments(exc)
-        await _save_step(db, state.workflow_id, tool_call, error=problem)
+        await _save_step(
+            db,
+            state.workflow_id,
+            tool_call,
+            error=problem,
+            error_type=describe_type(exc),
+        )
 
         if state.validation_failures >= MAX_VALIDATION_RETRIES:
             return {
@@ -119,7 +134,13 @@ async def tool_executor_node(
             ],
         }
     except Exception as exc:
-        await _save_step(db, state.workflow_id, tool_call, error=str(exc))
+        await _save_step(
+            db,
+            state.workflow_id,
+            tool_call,
+            error=str(exc),
+            error_type=describe_type(exc),
+        )
         return {
             "tool_calls": [],
             "error": str(exc),
