@@ -138,3 +138,48 @@ async def test_empty_or_huge_messages_are_refused(client, user, llm, message):
 
     assert response.status_code == 422
     llm.assert_not_called()
+
+
+async def start_run(client, message: str = "Hi") -> str:
+    response = await client.post(URL, json={"message": message})
+    return read_events(response.text)[0][1]["run_id"]
+
+
+async def test_finished_run_can_be_read_later(client, user, llm, fake_tool):
+    fake_tool("docs_get", AsyncMock(return_value={"content": "SECRET"}))
+    llm.side_effect = [call("docs_get", document_id="d1"), answer("A summary.")]
+    run_id = await start_run(client)
+
+    run = (await client.get(f"{URL}/{run_id}")).json()
+
+    assert run["status"] == "completed"
+    assert run["message"] == "A summary."
+    assert run["pending_action"] is None
+    [step] = run["steps"]
+    assert (step["tool"], step["status"]) == ("docs_get", "completed")
+    assert "SECRET" not in str(run)
+
+
+async def test_paused_run_shows_the_action_to_approve(client, user, llm):
+    email = {"to": "boss@example.com", "subject": "Report", "body": "It is late."}
+    llm.side_effect = [call("gmail_send_message", **email)]
+    run_id = await start_run(client)
+
+    run = (await client.get(f"{URL}/{run_id}")).json()
+
+    assert run["status"] == "awaiting_approval"
+    assert run["pending_action"]["arguments"] == email
+    assert run["message"] is None
+
+
+async def test_someone_elses_run_looks_like_it_does_not_exist(
+    client, user, user_factory, sign_in, llm
+):
+    llm.side_effect = [answer("Private")]
+    run_id = await start_run(client)
+    await sign_in(await user_factory(email="other@example.com"))
+
+    responses = [await client.get(f"{URL}/{id}") for id in (run_id, uuid4())]
+
+    assert [r.status_code for r in responses] == [404, 404]
+    assert responses[0].json() == responses[1].json()

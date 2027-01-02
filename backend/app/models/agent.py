@@ -1,8 +1,11 @@
 # backend/app/models/agent.py
-from typing import Annotated
+from datetime import datetime
+from typing import Annotated, Any
 from uuid import UUID
 
 from pydantic import BaseModel, StringConstraints
+
+from app.models.workflow import WorkflowStatus
 
 
 MessageText = Annotated[
@@ -27,3 +30,29 @@ class RunRequest(BaseModel):
     message: MessageText
     conversation_id: UUID | None = None  # None starts a new conversation
     context: RunContext | None = None
+
+
+class RunStep(BaseModel):
+    """One tool call. Its content isn't included, the stream already showed it."""
+
+    id: str
+    tool: str
+    status: str
+    finished_at: datetime
+
+
+class PendingAction(BaseModel):
+    """The exact action waiting for the user's approval."""
+
+    id: UUID
+    tool: str
+    arguments: dict[str, Any]
+
+
+class RunResponse(BaseModel):
+    run_id: UUID
+    conversation_id: UUID
+    status: WorkflowStatus
+    steps: list[RunStep]
+    pending_action: PendingAction | None
+    message: str | None  # the final answer, None until the run has ended

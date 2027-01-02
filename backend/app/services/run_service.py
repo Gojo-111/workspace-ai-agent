@@ -4,6 +4,7 @@ import logging
 from typing import Callable, Optional, Set
 from uuid import UUID
 
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agent.context import AgentContext
@@ -12,6 +13,9 @@ from app.agent.events import EventType, RunEvent
 from app.agent.graph import build_agent_graph
 from app.agent.runs import INTERRUPTED_MESSAGE, fail_run
 from app.agent.state import AgentState
+from app.models.agent import RunResponse
+from app.models.message import Message
+from app.models.workflow import Workflow
 
 
 logger = logging.getLogger(__name__)
@@ -23,6 +27,38 @@ EventQueue = asyncio.Queue[Optional[RunEvent]]
 
 # asyncio only keeps weak references to tasks, so a run could vanish halfway
 _running_tasks: Set[asyncio.Task] = set()
+
+
+class RunNotFoundError(LookupError):
+    """The run doesn't exist, was deleted, or belongs to someone else."""
+
+
+async def get_run(db: AsyncSession, user_id: UUID, run_id: UUID) -> RunResponse:
+    """Return the current state of one of the user's own runs."""
+    result = await db.execute(
+        select(Workflow, Message.content)
+        .outerjoin(Message, Message.id == Workflow.response_message_id)
+        .where(
+            Workflow.id == run_id,
+            Workflow.user_id == user_id,
+            Workflow.deleted_at.is_(None),
+        )
+    )
+    row = result.one_or_none()
+
+    if row is None:
+        raise RunNotFoundError("Run not found")
+
+    workflow, message = row
+
+    return RunResponse(
+        run_id=workflow.id,
+        conversation_id=workflow.conversation_id,
+        status=workflow.status,
+        steps=workflow.steps,
+        pending_action=workflow.pending_action,
+        message=message,
+    )
 
 
 class RunService:

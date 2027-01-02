@@ -1,4 +1,6 @@
 # backend/app/api/v1/agent.py
+from uuid import UUID
+
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -6,13 +8,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.agent.state import AgentState, Message
 from app.auth.dependencies import get_current_user
 from app.database.session import get_db, get_session_factory
-from app.models.agent import RunRequest
+from app.models.agent import RunRequest, RunResponse
 from app.models.user import User
 from app.services.conversation_service import (
     ConversationNotFoundError,
     get_conversation,
 )
-from app.services.run_service import RunService
+from app.services.run_service import RunNotFoundError, RunService, get_run
 from app.utils.sse import SSE_HEADERS, stream_queue
 
 
@@ -51,3 +53,16 @@ async def create_run(
         media_type="text/event-stream",
         headers=SSE_HEADERS,
     )
+
+
+@router.get("/runs/{run_id}")
+async def read_run(
+    run_id: UUID,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> RunResponse:
+    """Return where a run is at, for a frontend that lost its stream."""
+    try:
+        return await get_run(db, user.id, run_id)
+    except RunNotFoundError as exc:
+        raise HTTPException(404, "Run not found") from exc
