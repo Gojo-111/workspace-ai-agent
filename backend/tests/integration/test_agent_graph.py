@@ -173,6 +173,8 @@ async def test_sending_pauses_until_the_user_approves(llm, run, fake_tool):
     # The user must see the literal email, not a summary (SECURITY.md section 9)
     assert workflow.pending_action["tool"] == "gmail_send_message"
     assert workflow.pending_action["arguments"] == EMAIL
+    assert run.events[-1].type == "confirmation.required"
+    assert run.events[-1].data["arguments"] == EMAIL
 
 
 async def test_injected_document_cannot_send_an_email(llm, run, fake_tool):

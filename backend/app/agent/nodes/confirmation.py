@@ -4,6 +4,7 @@ from typing import Any, Dict
 from langgraph.runtime import Runtime
 
 from app.agent.context import AgentContext
+from app.agent.events import EventType, RunEvent
 from app.agent.state import AgentState
 from app.models.workflow import Workflow, WorkflowStatus
 
@@ -31,6 +32,18 @@ async def confirmation_node(
     workflow.pending_action = pending_action
     workflow.status = WorkflowStatus.AWAITING_APPROVAL
     await db.commit()
+
+    # The literal action, not a description of it (SECURITY.md section 9)
+    runtime.stream_writer(
+        RunEvent(
+            EventType.CONFIRMATION_REQUIRED,
+            {
+                "run_id": workflow.id,
+                "tool": tool_call.name,
+                "arguments": tool_call.arguments,
+            },
+        )
+    )
 
     return {
         "tool_calls": [],
