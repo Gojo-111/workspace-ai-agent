@@ -35,7 +35,7 @@ class PolicyResult:
 # - docs.*: allowed
 # - sheets.*: allowed
 # - gmail.search, gmail.get, gmail.create_draft: allowed
-# - gmail.send, gmail.send_message: needs_confirmation
+# - gmail.send (gmail_send_message): needs_confirmation
 # - Any tool not in this table: forbidden (doesn't exist)
 # -------------------------------------------------------------------------
 
@@ -61,7 +61,6 @@ POLICY_RULES: Dict[str, PolicyDecision] = {
     "gmail_create_draft": PolicyDecision.ALLOWED,
 
     # Gmail tools that send emails - require confirmation
-    "gmail_send_draft": PolicyDecision.NEEDS_CONFIRMATION,
     "gmail_send_message": PolicyDecision.NEEDS_CONFIRMATION,
 }
 
@@ -72,6 +71,7 @@ FORBIDDEN_TOOLS = {
     "docs_delete",
     "gmail_auto_reply",
     "gmail_delete",
+    "gmail_send_draft",  # approving it would only show a draft ID, not the email
 }
 
 

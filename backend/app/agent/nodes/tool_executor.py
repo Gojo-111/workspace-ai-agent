@@ -21,7 +21,7 @@ NETWORK_RETRY_DELAYS = (1.0, 3.0)
 
 # After a timeout or a 5xx we can't know whether the email went out. Trying again
 # could send it twice, so these are only retried when Google refused the request.
-SEND_TOOLS = {"gmail_send_message", "gmail_send_draft"}
+SEND_TOOLS = {"gmail_send_message"}
 
 
 def _should_retry(tool_name: str, exc: Exception) -> bool:
