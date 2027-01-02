@@ -14,15 +14,6 @@ app = FastAPI(
 )
 
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=[settings.cors_allowed_origin],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
-
-
 app.add_middleware(CSRFMiddleware)
 
 rate_limiter = RateLimiter(
@@ -41,6 +32,17 @@ rate_limiter.add_rule(
 app.add_middleware(
     RateLimitMiddleware,
     limiter=rate_limiter,
+)
+
+
+# Added last so that it runs first: errors from the middleware above need the CORS
+# headers too, or the extension can't read them.
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[settings.cors_allowed_origin],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
 )
 
 
