@@ -4,6 +4,7 @@ from typing import Any, Dict
 from langgraph.runtime import Runtime
 
 from app.agent.context import AgentContext
+from app.agent.events import EventType, RunEvent
 from app.agent.runs import close_run
 from app.agent.state import AgentState
 from app.models.workflow import Workflow, WorkflowStatus
@@ -38,5 +39,13 @@ async def final_response_node(
     workflow = await db.get(Workflow, state.workflow_id)
     status = _final_status(state)
     await close_run(db, workflow, status, message)
+
+    failed = status == WorkflowStatus.FAILED
+    runtime.stream_writer(
+        RunEvent(
+            EventType.RUN_ERROR if failed else EventType.RUN_COMPLETED,
+            {"run_id": workflow.id, "status": status, "message": message},
+        )
+    )
 
     return {"final_response": message, "status": status}

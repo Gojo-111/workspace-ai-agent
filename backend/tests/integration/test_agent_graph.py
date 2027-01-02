@@ -51,14 +51,24 @@ def llm(monkeypatch) -> AsyncMock:
 
 @pytest.fixture
 def run(db_session, user_factory):
-    """Run the graph on a user message. Returns the final state and workflows row."""
+    """
+    Run the graph on a user message. Returns the final state and workflows row.
+
+    The events it sent are in `run.events`.
+    """
 
     async def run_graph(text: str) -> tuple[dict, Workflow]:
         user = await user_factory()
-        result = await build_agent_graph().ainvoke(
+        run_graph.events = []
+        async for mode, item in build_agent_graph().astream(
             AgentState(user_id=user.id, messages=[Message(role="user", content=text)]),
             context=AgentContext(db=db_session),
-        )
+            stream_mode=["custom", "values"],
+        ):
+            if mode == "custom":
+                run_graph.events.append(item)
+            else:
+                result = item
         workflow = await db_session.get(Workflow, result["workflow_id"])
         await db_session.refresh(workflow)
         return result, workflow
@@ -72,6 +82,11 @@ async def test_no_tool_response(db_session, llm, run):
     result, workflow = await run("What is 10 + 10?")
 
     assert result["final_response"] == "20"
+    assert [e.type for e in run.events] == [
+        "run.started", "message.delta", "run.completed",
+    ]
+    assert run.events[0].data["run_id"] == workflow.id
+    assert run.events[-1].data["message"] == "20"
     assert workflow.status == WorkflowStatus.COMPLETED
     assert workflow.steps == []
 
@@ -218,5 +233,7 @@ async def test_tool_failure_ends_the_run_politely(llm, run, fake_tool):
     result, workflow = await run("Find my resume")
 
     assert "Google Drive" in result["final_response"]
-    assert "internal detail" not in result["final_response"]
+    assert "internal detail" not in str(run.events)
+    assert run.events[-1].type == "run.error"
+    assert run.events[-1].data["message"] == result["final_response"]
     assert workflow.status == WorkflowStatus.FAILED

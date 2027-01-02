@@ -7,6 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agent.context import AgentContext
+from app.agent.events import EventType, RunEvent
 from app.agent.state import AgentState, Message
 from app.models.conversation import Conversation
 from app.models.message import Message as MessageModel
@@ -99,6 +100,13 @@ async def load_context(
     )
     db.add(workflow)
     await db.commit()
+
+    runtime.stream_writer(
+        RunEvent(
+            EventType.RUN_STARTED,
+            {"run_id": workflow.id, "conversation_id": conversation.id},
+        )
+    )
 
     return {
         "conversation_id": conversation.id,
