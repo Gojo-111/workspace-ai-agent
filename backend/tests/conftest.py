@@ -12,9 +12,9 @@ from sqlalchemy.ext.asyncio import (
 
 from app.agent.tools.registry import ALL_TOOLS
 from app.database.base import Base
-from app.database.session import get_db
+from app.database.session import get_db, get_session_factory
 from app.models.user import User
-from app.main import app
+from app.main import app, rate_limiter
 from app.config.settings import settings
 from fakes import FakeLLM
 
@@ -100,13 +100,15 @@ def fake_tool(monkeypatch):
 
 
 @pytest_asyncio.fixture
-async def client(db_session: AsyncSession) -> AsyncClient:
+async def client(db_session: AsyncSession, session_factory) -> AsyncClient:
     """Provide an async HTTP client using the test database."""
 
     async def override_get_db():
         yield db_session
 
     app.dependency_overrides[get_db] = override_get_db
+    app.dependency_overrides[get_session_factory] = lambda: session_factory
+    rate_limiter.requests.clear()
 
     transport = ASGITransport(app=app)
 
