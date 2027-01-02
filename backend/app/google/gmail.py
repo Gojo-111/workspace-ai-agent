@@ -165,38 +165,6 @@ async def create_draft(
         raise
 
 
-async def send_draft(
-    db: AsyncSession,
-    user_id: UUID,
-    draft_id: str,
-) -> dict:
-    """
-    Send an existing draft email.
-
-    Returns the sent message metadata.
-    """
-    client = await get_google_client(db, user_id, "gmail", "v1")
-
-    def _send() -> dict:
-        return (
-            client.users()
-            .drafts()
-            .send(userId="me", body={"id": draft_id})
-            .execute()
-        )
-
-    try:
-        sent = await asyncio.to_thread(_send)
-        return {
-            "message_id": sent.get("id"),
-            "thread_id": sent.get("threadId"),
-        }
-    except HttpError as exc:
-        if exc.resp.status == 404:
-            raise ValueError(f"Draft not found: {draft_id}") from exc
-        raise
-
-
 async def send_message(
     db: AsyncSession,
     user_id: UUID,
