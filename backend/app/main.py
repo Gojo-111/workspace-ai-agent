@@ -7,10 +7,12 @@ from app.api.v1.integrations import router as integrations_router
 from app.config.settings import settings
 from app.middleware.csrf import CSRFMiddleware
 from app.middleware.rate_limit import RateLimitMiddleware, RateLimiter
+from app.services.cleanup import lifespan
 
 
 app = FastAPI(
     title="Workspace AI Agent",
+    lifespan=lifespan,
 )
 
 
