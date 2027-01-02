@@ -5,7 +5,7 @@ from typing import Any, AsyncIterator, Dict, List, Optional
 from openai import AsyncOpenAI
 
 from app.config.settings import settings
-from app.ai.provider import LLMProvider
+from app.ai.provider import LLMProvider, parse_arguments
 
 
 def _to_openai_message(message: Dict[str, Any]) -> Dict[str, Any]:
@@ -68,7 +68,7 @@ class OpenAIProvider(LLMProvider):
                     "type": tc.type,
                     "function": {
                         "name": tc.function.name,
-                        "arguments": json.loads(tc.function.arguments),
+                        "arguments": parse_arguments(tc.function.arguments),
                     },
                 }
                 for tc in message.tool_calls

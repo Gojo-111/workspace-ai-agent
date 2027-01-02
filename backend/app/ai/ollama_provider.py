@@ -4,7 +4,7 @@ from typing import Any, AsyncIterator, Dict, List, Optional
 from ollama import AsyncClient
 
 from app.config.settings import settings
-from app.ai.provider import LLMProvider
+from app.ai.provider import LLMProvider, parse_arguments
 
 
 def _to_ollama_message(message: Dict[str, Any]) -> Dict[str, Any]:
@@ -61,7 +61,7 @@ class OllamaProvider(LLMProvider):
                     "type": "function",
                     "function": {
                         "name": tc["function"]["name"],
-                        "arguments": tc["function"]["arguments"],
+                        "arguments": parse_arguments(tc["function"]["arguments"]),
                     },
                 }
                 for i, tc in enumerate(message["tool_calls"])
