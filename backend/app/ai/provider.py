@@ -1,7 +1,7 @@
 # backend/app/ai/provider.py
 import json
 from abc import ABC, abstractmethod
-from typing import Any, AsyncIterator, Dict, List, Mapping, Optional
+from typing import Any, AsyncIterator, Dict, List, Mapping, Optional, Union
 
 
 def parse_arguments(raw: Any) -> Dict[str, Any]:
@@ -53,7 +53,7 @@ class LLMProvider(ABC):
         messages: List[Dict[str, str]],
         tools: Optional[List[Dict[str, Any]]] = None,
         **kwargs: Any,
-    ) -> AsyncIterator[str]:
+    ) -> AsyncIterator[Union[str, Dict[str, Any]]]:
         """
         Stream a response incrementally.
 
@@ -63,6 +63,8 @@ class LLMProvider(ABC):
             **kwargs: Provider-specific options.
 
         Yields:
-            Text chunks as they become available.
+            Text chunks (str) as they become available, then exactly one dict with the
+            complete response, in the same shape that generate() returns. Tool calls
+            are only in that last item, they're useless until they are complete.
         """
         pass
